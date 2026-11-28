@@ -60,7 +60,8 @@
       triagem.hidden = true;
       topo.append(aviso('info', 'Para tratar uma intimação, use o botão "Tratar" na lista de ', h('a', { href: '#/intimacoes-cnj' }, 'Intimações CNJ'), ' ou de ',
           h('a', { href: '#/publicacoes' }, 'Publicações Webjur'), ': a triagem já abre com os dados da intimação. ',
-          'Aqui ficam o acompanhamento dos fluxos, as decisões dos advogados, a configuração das equipes e o lançamento manual (intimação que não está nas listas).'),
+          'Aqui ficam o acompanhamento dos fluxos, as decisões dos advogados, a configuração das equipes e o lançamento manual (intimação que não está nas listas). ',
+          'Para incluir, retirar ou mudar etapas de um fluxo, use ', h('a', { href: '#/workflows-modelos' }, 'Modelos de workflow'), '.'),
         h('div', { class: 'acoes' }, btNova, btCiclo), saida);
     } else topo.append(saida);
 

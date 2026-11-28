@@ -27,6 +27,7 @@
     { id: 'audiencias',    grupo: 'geral',  nome: 'Audiências',                    etapa: 16, abrir: c => window.Audiencias.abrir(c, contexto) },
     { id: 'minha-pauta',   grupo: 'atlas',  nome: 'Minha pauta',                   etapa: 12, abrir: c => window.Gestao.minhaPauta(c, contexto) },
     { id: 'workflows',     grupo: 'atlas',  nome: 'Workflows jurídicos',           etapa: 20, abrir: c => window.Workflows.abrir(c, contexto) },
+    { id: 'workflows-modelos', grupo: 'atlas', nome: 'Modelos de workflow',         etapa: 20, papeis: ['admin', 'diretoria'], abrir: c => window.WorkflowsModelos.abrir(c, contexto) },
     { id: 'solicitacoes',  grupo: 'atlas',  nome: 'Solicitações e reagendamentos', etapa: 12, papeis: ['admin', 'lider', 'diretoria', 'colaborador'], abrir: c => window.Gestao.solicitacoes(c, contexto) },
     { id: 'atlas',         grupo: 'atlas',  nome: 'Sincronização com o Atlas',     etapa: 11, papeis: ['admin'], abrir: c => window.Importacao.atlas(c, contexto) },
     { id: 'cadastro-atlas', grupo: 'atlas', nome: 'Cadastro de processos no Atlas', etapa: 15, papeis: ['admin', 'diretoria'], abrir: c => window.CadastroAtlas.abrir(c, contexto) },

@@ -400,3 +400,31 @@ button.tag-botao:hover { text-decoration: underline; text-underline-offset: 2px;
 .wf-triagem .wf-bloco > .erro:empty { display: none; }
 /* Workflows: nota explicativa no detalhe do fluxo em largura confortável */
 .nota.wf-nota-larga { max-width: 75ch; font-size: .88rem; line-height: 1.5; padding: .5rem .75rem; border-left: 3px solid var(--ouro); background: var(--fundo); border-radius: 0 6px 6px 0; }
+
+/* Modelos de workflow — editor (0071) */
+.wfm-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .6rem 1rem; margin: .5rem 0; align-items: start; }
+.wfm-campo { display: flex; flex-direction: column; gap: .2rem; margin: .35rem 0; font-size: .85rem; }
+.wfm-campo > span { font-weight: 600; color: var(--texto); }
+.wfm-campo input, .wfm-campo select, .wfm-campo textarea { font: inherit; font-size: .9rem; color: var(--texto); background: var(--superficie);
+  border: 1px solid var(--borda); border-radius: 6px; padding: .35rem .5rem; min-width: 0; width: 100%; }
+.wfm-campo input.campo-curto { width: 6rem; }
+.wfm-campo input:disabled, .wfm-campo select:disabled, .wfm-campo textarea:disabled { opacity: .75; }
+.wfm-check { display: flex; flex-direction: row; gap: .45rem; align-items: flex-start; font-weight: normal; font-size: .88rem; margin: .35rem 0; }
+.wfm-check input { width: auto; flex: none; margin-top: .2rem; }
+.wfm-cod { font-family: ui-monospace, Consolas, monospace; font-size: .82rem !important; }
+.wfm-etapas { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .5rem; }
+.wfm-etapa { border: 1px solid var(--borda); border-radius: var(--raio); padding: .2rem .8rem; background: var(--superficie); }
+.wfm-etapa[open] { box-shadow: var(--sombra); }
+.wfm-etapa > summary { display: flex; flex-wrap: wrap; gap: .25rem .6rem; align-items: baseline; color: var(--texto); }
+.wfm-num { display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.6rem; border-radius: 999px; background: var(--primaria); color: #fff; font-size: .8rem; font-weight: 700; }
+.wfm-etapa-corpo { padding: .25rem 0 .6rem; border-top: 1px solid var(--borda); margin-top: .35rem; }
+.wfm-fieldset { border: 1px solid var(--borda); border-radius: 6px; padding: .4rem .75rem .6rem; margin: .6rem 0; }
+.wfm-fieldset legend { font-weight: 600; font-size: .85rem; padding: 0 .3rem; }
+.wfm-opcoes { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0 1rem; }
+.wfm-termo select { max-width: 26rem; }
+.wfm-decisao { border-top: 1px solid var(--borda); padding: .5rem 0; }
+.wfm-decisao:first-of-type { border-top: 0; }
+.wfm-acoes-etapa { margin-top: .5rem; }
+.wfm-topo { justify-content: space-between; align-items: center; }
+.wfm-salvar { position: sticky; bottom: 0; z-index: 2; border-top: 3px solid var(--primaria); }
+.wfm-motivo { flex: 1 1 22rem; }
