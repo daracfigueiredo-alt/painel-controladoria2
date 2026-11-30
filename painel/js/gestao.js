@@ -481,7 +481,15 @@
     }
     const sel = (rot, op, val, fn) => h('label', { class: 'filtro' }, h('span', {}, rot), h('select', { onchange: e => { fn(e.target.value || null); desenhar(); } },
       h('option', { value: '' }, 'Todas'), Object.entries(op).map(([k, t]) => h('option', { value: k, selected: k === val }, t))));
-    topo.append(h('form', { class: 'filtros-barra', onsubmit: e => e.preventDefault() }, sel('Situação', SIT_INC, f.situacao, v => { f.situacao = v; }), sel('Tipo', TIPO_INC, f.tipo, v => { f.tipo = v; })));
+    const filtroTipo = sel('Tipo', TIPO_INC, f.tipo, v => { f.tipo = v; });
+    topo.append(h('form', { class: 'filtros-barra', onsubmit: e => e.preventDefault() }, sel('Situação', SIT_INC, f.situacao, v => { f.situacao = v; }), filtroTipo));
+    // Cartões clicáveis (29/11/2026): o cartão filtra a lista pelo tipo e leva até ela; clicar de novo mostra todos.
+    let rolarParaLista = false;
+    function filtrarPorTipo(k) {
+      f.tipo = f.tipo === k ? null : k;
+      filtroTipo.querySelector('select').value = f.tipo || '';
+      rolarParaLista = true; desenhar();
+    }
     let ultimo = [];
     async function desenhar() {
       corpo.textContent = ''; corpo.append(h('p', { class: 'sutil' }, 'Carregando…'));
@@ -493,7 +501,17 @@
       corpo.append(u ? h('p', { class: 'sutil' }, `Última execução: ${dataHora(u.executado_em)} (${u.origem === 'automatico' ? 'rotina automática' : 'painel'}), `,
         `${num(u.resumo.publicacoes_conferidas)} publicações da Webjur conferidas desde ${data(u.resumo.janela_de)}.`)
         : aviso('alerta', 'A conferência ainda não foi executada.'));
-      corpo.append(h('section', { class: 'kpis' }, Object.entries(TIPO_INC).map(([k, t]) => kpi(t, num(r.por_tipo[k] || 0), null, (r.por_tipo[k] || 0) > 0 && f.situacao === 'aberta'))));
+      corpo.append(h('section', { class: 'kpis', 'aria-label': 'Inconsistências por tipo (clique para ver a lista)' }, Object.entries(TIPO_INC).map(([k, t]) => {
+        const n = r.por_tipo[k] || 0, ativo = f.tipo === k;
+        return h('button', { type: 'button', class: 'kpi kpi-link' + (n > 0 && f.situacao === 'aberta' ? ' kpi-atencao' : '') + (ativo ? ' kpi-ativo' : ''),
+            'aria-pressed': ativo ? 'true' : 'false', onclick: () => filtrarPorTipo(k), title: ativo ? 'Mostrar todos os tipos' : 'Ver a lista deste tipo' },
+          h('span', { class: 'kpi-rotulo' }, t), h('span', { class: 'kpi-valor' }, num(n)),
+          h('span', { class: 'kpi-ir', 'aria-hidden': 'true' }, ativo ? 'Mostrando · limpar ✕' : (n ? 'Ver a lista ↓' : 'Nenhuma')));
+      })));
+      const ancora = h('div', { id: 'inc-lista', tabindex: '-1' });
+      corpo.append(ancora);
+      if (f.tipo) corpo.append(h('p', { class: 'sutil' }, `Mostrando ${num(r.itens.length)} inconsistência(s) do tipo "${TIPO_INC[f.tipo] || f.tipo}". `,
+        h('button', { type: 'button', class: 'link', onclick: () => filtrarPorTipo(f.tipo) }, 'Ver todos os tipos')));
       corpo.append(h('div', { class: 'acoes' }, h('button', { type: 'button', class: 'btn btn-sec btn-peq', onclick: () => exportarCsv(ultimo) }, 'Exportar CSV')));
       corpo.append(tabela([
         { titulo: 'Gravidade', valor: i => h('span', { class: 'tag crit crit-' + ['critica', 'alta', 'media'][i.gravidade - 1] }, ['● Crítica', '▲ Alta', '■ Média'][i.gravidade - 1]) },
@@ -506,6 +524,7 @@
         { titulo: 'Situação', valor: i => h('span', {}, SIT_INC[i.situacao], i.nota ? h('span', { class: 'sutil' }, ' — ' + i.nota) : null) },
         ...(ehAdmin(ctx) ? [{ titulo: '', valor: i => tratar(i) }] : [])
       ], r.itens, { compacta: true, vazio: 'Nenhuma inconsistência com esses filtros.' }));
+      if (rolarParaLista) { rolarParaLista = false; ancora.scrollIntoView({ behavior: 'smooth', block: 'start' }); ancora.focus({ preventScroll: true }); }
     }
     function tratar(i) {
       const alvo = i.situacao === 'aberta' ? 'justificada' : 'aberta';

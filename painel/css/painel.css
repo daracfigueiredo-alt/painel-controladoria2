@@ -428,3 +428,7 @@ button.tag-botao:hover { text-decoration: underline; text-underline-offset: 2px;
 .wfm-topo { justify-content: space-between; align-items: center; }
 .wfm-salvar { position: sticky; bottom: 0; z-index: 2; border-top: 3px solid var(--primaria); }
 .wfm-motivo { flex: 1 1 22rem; }
+
+/* double check: cartões clicáveis (29/11/2026) */
+#inc-lista { scroll-margin-top: 5rem; }
+#inc-lista + p { margin-top: .75rem; }
