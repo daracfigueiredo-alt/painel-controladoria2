@@ -9,12 +9,12 @@
   // Áreas do Prompt Mestre §25. "etapa" = onde a área é entregue; só as já entregues abrem.
   // papeis: quem abre a área (sem a lista, todos os perfis). Pedidos da Dra. Mariana (11/11/2026, item 6).
   // grupo: o menu junta as áreas por sistema (pedido da controladoria, 11/11/2026): o que é do Atlas
-  // fica junto, o que é do ADVBOX (histórico) fica junto, e o que vale para os dois fica em Acompanhamento.
+  // fica junto, o que é do ADVBOX fica junto (desde 01/12/2026 com API, em uso junto com o Atlas), e o que vale para os dois fica em Acompanhamento.
   const GRUPOS = [
     { id: 'geral',  nome: 'Acompanhamento' },
     { id: 'atlas',  nome: 'Atlas Gestor' },
     { id: 'webjur', nome: 'Publicações e intimações' },
-    { id: 'advbox', nome: 'ADVBOX (histórico)' },
+    { id: 'advbox', nome: 'ADVBOX' },
     { id: 'admin',  nome: 'Administração' }
   ];
   const AREAS = [
@@ -36,6 +36,7 @@
     { id: 'publicacoes',   grupo: 'webjur', nome: 'Publicações Webjur',            etapa: 6, papeis: ['admin'], abrir: c => window.Publicacoes.abrir(c, contexto) },
     { id: 'inconsistencias', grupo: 'webjur', nome: 'Double check de intimações',  etapa: 12, papeis: ['admin', 'diretoria'], abrir: c => window.Gestao.inconsistencias(c, contexto) },
     { id: 'analise',       grupo: 'webjur', nome: 'Tarefas de análise pendentes',  etapa: 8, papeis: ['admin'], abrir: c => window.Analise.abrir(c, contexto) },
+    { id: 'advbox-api',    grupo: 'advbox', nome: 'ADVBOX (API)',                  etapa: 23, papeis: ['admin'], abrir: c => window.AdvboxApi.abrir(c, contexto) },
     { id: 'importacao',    grupo: 'advbox', nome: 'Importação do Excel',           etapa: 3, papeis: ['admin'], abrir: c => window.Importacao.abrir(c, contexto) },
     { id: 'double-check',  grupo: 'advbox', nome: 'Double check ADVBOX',           etapa: 7, papeis: ['admin'], abrir: c => window.DoubleCheck.abrir(c, contexto) },
     { id: 'auditoria',     grupo: 'admin',  nome: 'Histórico de auditoria',        etapa: 9, papeis: ['admin'], abrir: c => window.Auditoria.abrir(c, contexto) },
