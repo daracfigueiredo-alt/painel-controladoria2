@@ -432,3 +432,6 @@ button.tag-botao:hover { text-decoration: underline; text-underline-offset: 2px;
 /* double check: cartões clicáveis (29/11/2026) */
 #inc-lista { scroll-margin-top: 5rem; }
 #inc-lista + p { margin-top: .75rem; }
+
+/* Financeiro (0076) */
+.tab tr.linha-total td { font-weight: 650; border-top: 2px solid var(--borda); background: var(--fundo, transparent); }

@@ -15,6 +15,7 @@
     { id: 'atlas',  nome: 'Atlas Gestor' },
     { id: 'webjur', nome: 'Publicações e intimações' },
     { id: 'advbox', nome: 'ADVBOX' },
+    { id: 'financeiro', nome: 'Financeiro' },
     { id: 'admin',  nome: 'Administração' }
   ];
   const AREAS = [
@@ -39,6 +40,9 @@
     { id: 'advbox-api',    grupo: 'advbox', nome: 'ADVBOX (API)',                  etapa: 23, papeis: ['admin'], abrir: c => window.AdvboxApi.abrir(c, contexto) },
     { id: 'importacao',    grupo: 'advbox', nome: 'Importação do Excel',           etapa: 3, papeis: ['admin'], abrir: c => window.Importacao.abrir(c, contexto) },
     { id: 'double-check',  grupo: 'advbox', nome: 'Double check ADVBOX',           etapa: 7, papeis: ['admin'], abrir: c => window.DoubleCheck.abrir(c, contexto) },
+    // Financeiro (0076): só diretoria e controladoria; "oculta" = nem aparece no menu dos outros perfis.
+    { id: 'financeiro',    grupo: 'financeiro', nome: 'Honorários por equipe e membro', etapa: 25, papeis: ['admin', 'diretoria'], oculta: true, abrir: c => window.Financeiro.resumo(c, contexto) },
+    { id: 'financeiro-clientes', grupo: 'financeiro', nome: 'Equipe de cada cliente', etapa: 25, papeis: ['admin', 'diretoria'], oculta: true, abrir: c => window.Financeiro.clientes(c, contexto) },
     { id: 'auditoria',     grupo: 'admin',  nome: 'Histórico de auditoria',        etapa: 9, papeis: ['admin'], abrir: c => window.Auditoria.abrir(c, contexto) },
     { id: 'configuracoes', grupo: 'admin',  nome: 'Configurações administrativas', etapa: 9, papeis: ['admin'], abrir: c => window.Configuracoes.abrir(c, contexto) }
   ];
@@ -101,7 +105,8 @@
          disponivel ? null : h('span', { class: 'menu-etiqueta' }, !pode(a) ? (a.papeis.length === 1 && a.papeis[0] === 'admin' ? 'admin' : 'restrita') : 'Etapa ' + a.etapa)));
     };
     // grupos com alguma área aberta para o perfil vêm primeiro; os totalmente restritos vão para o fim
-    const grupos = GRUPOS.map(g => ({ ...g, areas: AREAS.filter(a => a.grupo === g.id) }))
+    const grupos = GRUPOS.map(g => ({ ...g, areas: AREAS.filter(a => a.grupo === g.id && (!a.oculta || pode(a))) }))
+      .filter(g => g.areas.length)
       .map(g => ({ ...g, algum: g.areas.some(a => a.abrir && pode(a)) }));
     const ordem = [...grupos.filter(g => g.algum), ...grupos.filter(g => !g.algum)];
     menu.append(...ordem.map(g => h('div', { class: 'menu-grupo' + (g.algum ? '' : ' menu-grupo-restrito'), role: 'group', 'aria-labelledby': 'menu-g-' + g.id },
@@ -111,7 +116,7 @@
 
   function navegar() {
     let id = (location.hash || '').replace('#/', '');
-    if (!AREAS.some(a => a.id === id)) {
+    if (!AREAS.some(a => a.id === id && (!a.oculta || pode(a)))) {
       id = contexto.perfil.papel === 'diretoria' ? 'diretoria' : contexto.perfil.papel === 'colaborador' ? 'minha-pauta' : 'visao-geral';
       history.replaceState(null, '', '#/' + id);
     }

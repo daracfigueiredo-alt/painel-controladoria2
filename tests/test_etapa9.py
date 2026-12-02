@@ -42,7 +42,7 @@ for l in fns:
     chamada = f"select public.{nome}({','.join('null::' + t for t in tipos.split(',') if t)})"
     for quem, rot in ((COLAB, "colaborador"), (SEM, "sem perfil")):
         _, err, rc = run(chamada, quem, ok_error=True)
-        negado = rc != 0 and any(s in err for s in ("Somente", "sem perfil", "42501"))
+        negado = rc != 0 and any(s in err for s in ("Somente", "sem perfil", "42501", "Acesso restrito"))   # 0076: "Acesso restrito à diretoria e ao administrador"
         if nome in COLAB_PODE and rot == "colaborador": continue
         if nome in ("is_admin", "meu_colaborador_id", "tratativa_da_tarefa", "tratativas_visiveis", "ext_analise_fila", "_auditoria_categoria", "_excecao_d4_em",
                     "_pode_planejar", "meu_papel", "meus_colaboradores", "pode_ler_tudo", "pode_trabalhar_tarefa", "planejamento_colaboradores"): continue  # 0038-0040: falso/vazio sem perfil  # devolvem vazio/falso sem perfil

@@ -57,8 +57,10 @@
     return partes.join('/');
   }
 
-  /** bytes: Uint8Array do arquivo. Devolve {aba, cabecalho, linhas, avisos}. */
-  function lerPlanilha(bytes, fflate) {
+  /** bytes: Uint8Array do arquivo. opcoes.aba: nome da aba a ler (sem ela, a primeira; 0076, Financeiro).
+   *  Devolve {aba, cabecalho, linhas, avisos}. */
+  function lerPlanilha(bytes, fflate, opcoes) {
+    opcoes = opcoes || {};
     fflate = fflate || root.fflate;
     if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
     if (bytes.length > LIMITE_BYTES) throw new ErroPlanilha('Arquivo maior que 20 MB.');
@@ -81,12 +83,17 @@
     const wb = ler('xl/workbook.xml');
     const sheets = wb.getElementsByTagNameNS(NS, 'sheet');
     if (!sheets.length) throw new ErroPlanilha('A planilha não tem abas.');
-    const aba = sheets[0].getAttribute('name');
-    const rid = sheets[0].getAttributeNS(NS_R, 'id');
+    let folha = sheets[0];
+    if (opcoes.aba) {
+      folha = Array.from(sheets).find(s => s.getAttribute('name') === opcoes.aba);
+      if (!folha) throw new ErroPlanilha(`A planilha não tem a aba "${opcoes.aba}".`);
+    }
+    const aba = folha.getAttribute('name');
+    const rid = folha.getAttributeNS(NS_R, 'id');
     const rels = ler('xl/_rels/workbook.xml.rels');
     let alvo = null;
     for (const r of rels.getElementsByTagName('Relationship')) if (r.getAttribute('Id') === rid) alvo = r.getAttribute('Target');
-    if (!alvo) throw new ErroPlanilha('Não foi possível localizar a primeira aba.');
+    if (!alvo) throw new ErroPlanilha('Não foi possível localizar a aba ' + (opcoes.aba ? `"${opcoes.aba}".` : 'principal.'));
     const caminhoAba = caminhoAlvo('xl/workbook.xml', alvo);
 
     const sst = [];
@@ -126,7 +133,7 @@
       linhas.push(o);
     }
     const avisos = [];
-    if (sheets.length > 1) avisos.push(`A planilha tem ${sheets.length} abas; só a primeira ("${aba}") foi lida.`);
+    if (sheets.length > 1 && !opcoes.aba) avisos.push(`A planilha tem ${sheets.length} abas; só a primeira ("${aba}") foi lida.`);
     return { aba, cabecalho, linhas, avisos };
   }
 
