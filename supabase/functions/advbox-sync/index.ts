@@ -1,0 +1,293 @@
+// Edge Function advbox-sync — ponte entre o painel da controladoria e a API do ADVBOX (0072, 01/12/2026).
+// * O token da API do ADVBOX fica SÓ no segredo ADVBOX_API_TOKEN desta função (nunca no painel nem na extensão).
+// * Quem chama é a controladoria logada no painel (o banco confere o papel antes de qualquer chamada ao ADVBOX)
+//   ou o agendamento (pg_cron), com o segredo CRON_SECRET (= Vault atlas_cron_secret).
+// * Limites da API (por conta): GET 30/min; POST 500/dia por rota. Aqui: ~1 GET a cada 2,1 s e espera no 429.
+// Ações (POST JSON {acao}):
+//   testar        -> GET /settings (confere o token; guarda usuários e tipos de tarefa; liga usuários aos colaboradores)
+//   tarefas       -> GET /posts (pendentes desde advbox_tarefas_desde + concluídas recentes) -> retrato advbox_tarefas_cache;
+//                    pelo painel, com advbox_tarefas_na_base ligado, grava também a fotografia nova (Atlas da base atual + ADVBOX)
+//   publicacoes   -> GET /publications (recebidas nos últimos N dias) -> varredura completa + double check Webjur × ADVBOX
+//   processos     -> GET /lawsuits (todos) -> advbox_processos; {enviar_cadastro: true} manda ao cadastro de processos no Atlas
+//   andamentos    -> GET /last_movements (últimos N dias) -> advbox_andamentos
+//   criar_tarefa  -> POST /posts de um pedido confirmado no painel (advbox_criacoes)
+//   conferir_criacao -> pedido sem resposta ("verificar"): procura no ADVBOX se a tarefa foi criada
+
+const SB_URL = Deno.env.get('SUPABASE_URL')!;
+const SB_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY') ?? '';
+const SB_SERVICO = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const PAUSA_MS = Number(Deno.env.get('ADVBOX_PAUSA_MS') ?? '2100');
+const LIMITE_EXECUCAO_MS = Number(Deno.env.get('ADVBOX_LIMITE_MS') ?? '130000');   // a Edge Function para em ~150 s
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const resp = (status: number, corpo: unknown) =>
+  new Response(JSON.stringify(corpo), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+class ErroAdvbox extends Error {
+  constructor(public status: number, public code: string, msg: string, public extra: unknown = null) { super(msg); }
+}
+const dormir = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+let API = 'https://app.advbox.com.br/api/v1';
+let ultimoGet = 0;
+let inicioExecucao = Date.now();   // reiniciado a cada chamada: o Supabase reaproveita a mesma instância entre chamadas
+
+async function advbox(metodo: 'GET' | 'POST', caminho: string, params: Record<string, unknown> = {}, corpo: unknown = null, tentativa = 1): Promise<any> {
+  const token = (Deno.env.get('ADVBOX_API_TOKEN') ?? '').trim();
+  if (!token) throw new ErroAdvbox(500, 'sem_token', 'O token da API do ADVBOX ainda não foi configurado (segredo ADVBOX_API_TOKEN da função advbox-sync).');
+  if (Date.now() - inicioExecucao > LIMITE_EXECUCAO_MS) throw new ErroAdvbox(504, 'tempo', 'Tempo da execução esgotado: leitura interrompida sem gravar o parcial.');
+  if (metodo === 'GET') {
+    const falta = ultimoGet + PAUSA_MS - Date.now();
+    if (falta > 0) await dormir(falta);
+    ultimoGet = Date.now();
+  }
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== '') q.set(k, String(v));
+  const url = `${API}${caminho}${q.toString() ? '?' + q : ''}`;
+  let r: Response;
+  // POST cria tarefa: conexão própria e descartável. Com conexão reaproveitada, o cliente HTTP do Deno reenvia
+  // sozinho a requisição quando a conexão cai no meio — o que criaria a tarefa duas vezes (achado do teste, 01/12/2026).
+  const cliente = metodo === 'POST' ? Deno.createHttpClient({ poolMaxIdlePerHost: 0 }) : undefined;
+  try {
+    r = await fetch(url, {
+      method: metodo,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(corpo ? { 'Content-Type': 'application/json' } : {}),
+                 ...(metodo === 'POST' ? { Connection: 'close' } : {}) },
+      body: corpo ? JSON.stringify(corpo) : undefined,
+      ...(cliente ? { client: cliente } : {}),
+    } as RequestInit);
+  } catch (e) {
+    cliente?.close();
+    throw new ErroAdvbox(503, 'sem_resposta', `ADVBOX sem resposta: ${(e as Error).message}`);
+  }
+  const txt = await r.text();
+  cliente?.close();
+  let j: any = null; try { j = JSON.parse(txt); } catch { /* não JSON */ }
+  if (r.status === 429 && metodo === 'GET' && tentativa <= 3) {
+    const espera = Math.min(Number(r.headers.get('Retry-After') ?? '30') || 30, 60) * 1000;
+    await dormir(espera); ultimoGet = Date.now();
+    return advbox(metodo, caminho, params, corpo, tentativa + 1);
+  }
+  if (!r.ok) {
+    const msg = j?.message ?? j?.error ?? `ADVBOX respondeu ${r.status}`;
+    const det = j?.errors ? ' — ' + Object.entries(j.errors).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(' ') : v}`).join('; ') : '';
+    const code = r.status === 401 ? 'token_recusado' : r.status === 429 ? 'limite' : r.status === 422 ? 'validacao' : r.status >= 500 ? 'erro_advbox' : 'recusado';
+    throw new ErroAdvbox(r.status, code, msg + det, j);
+  }
+  if (j === null) throw new ErroAdvbox(502, 'resposta_invalida', 'O ADVBOX devolveu uma resposta que não é JSON.');
+  return j;
+}
+
+// lê todas as páginas de uma listagem paginada (offset/limit, totalCount)
+async function todas(caminho: string, params: Record<string, unknown>, limite: number, maxItens = 20000) {
+  const itens: any[] = []; let offset = 0; let total = 0;
+  do {
+    const j = await advbox('GET', caminho, { ...params, limit: limite, offset });
+    const dados = Array.isArray(j.data) ? j.data : [];
+    total = Number(j.totalCount ?? dados.length);
+    itens.push(...dados);
+    offset += dados.length;
+    if (dados.length === 0) break;
+    if (itens.length > maxItens) throw new ErroAdvbox(500, 'itens_demais', `Mais de ${maxItens} itens em ${caminho}: leitura interrompida por segurança.`);
+  } while (offset < total);
+  if (itens.length < total) throw new ErroAdvbox(502, 'leitura_incompleta', `${caminho}: lidos ${itens.length} de ${total}. Nada foi gravado.`);
+  return { itens, total };
+}
+
+async function rpc(token: string, nome: string, args: Record<string, unknown>) {
+  const servico = SB_SERVICO !== '' && token === `Bearer ${SB_SERVICO}`;
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/${nome}`, {
+    method: 'POST',
+    headers: { apikey: servico ? SB_SERVICO : SB_KEY, Authorization: token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  const txt = await r.text();
+  if (!r.ok) {
+    let m = txt; try { m = JSON.parse(txt).message ?? txt; } catch { /* texto */ }
+    throw new ErroAdvbox(r.status, 'erro_banco', m);
+  }
+  return txt ? JSON.parse(txt) : null;
+}
+
+async function sha256(texto: string) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const isoDia = (d: Date) => new Date(d.getTime() - 3 * 3600_000).toISOString().slice(0, 10);   // dia em Brasília
+const somaDias = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+// ------------------------------------------------------------------------------- ações
+async function testar(token: string) {
+  const s = await advbox('GET', '/settings');
+  const r = await rpc(token, 'advbox_settings_gravar', { p_dados: s });
+  return { ...r, etapas: (s.stages ?? []).length, tipos_de_processo: (s.lawsuit_types ?? []).length };
+}
+
+async function tarefas(token: string, cfg: any, gravarBase: boolean) {
+  const inicio = new Date(); const hoje = cfg.hoje as string;
+  // 1) pendentes e concluídas com data a partir de advbox_tarefas_desde (até 1 ano à frente)
+  const porData = await todas('/posts', { date_start: cfg.tarefas_desde, date_end: somaDias(hoje, 365) }, 1000);
+  // 2) concluídas nos últimos N dias (inclusive as com data anterior ao corte)
+  const concl = await todas('/posts', { completed_start: somaDias(hoje, -Number(cfg.concluidas_dias || 90)), completed_end: hoje }, 1000);
+  const mapa = new Map<string, any>();
+  for (const p of [...porData.itens, ...concl.itens]) if (p && p.id != null) mapa.set(String(p.id), p);
+  const posts = [...mapa.values()];
+  if (posts.length === 0) throw new ErroAdvbox(422, 'sem_tarefas', 'O ADVBOX não devolveu nenhuma tarefa: o retrato anterior foi mantido.');
+  const carimbo = inicio.toISOString();
+  for (let i = 0; i < posts.length; i += 2000) await rpc(token, 'advbox_tarefas_gravar', { p_carimbo: carimbo, p_posts: posts.slice(i, i + 2000) });
+  const retrato = await rpc(token, 'advbox_tarefas_fechar', { p_carimbo: carimbo });
+  const r: Record<string, unknown> = { lidas: posts.length, por_data: porData.total, concluidas_recentes: concl.total, retrato };
+  if (gravarBase && cfg.tarefas_na_base) r.base = await fotografia(token, carimbo);
+  r.segundos = Math.round((Date.now() - inicio.getTime()) / 1000);
+  return r;
+}
+
+// fotografia nova = linhas do Atlas da base atual + retrato do ADVBOX (a base atual é uma só)
+async function fotografia(token: string, carimbo: string) {
+  const atlas = (await rpc(token, 'advbox_linhas_atlas_da_base', {})) ?? [];
+  const adv = (await rpc(token, 'advbox_linhas_para_base', {})) ?? [];
+  const linhas = [...atlas, ...adv];
+  let lote: number | null = null; const res: any[] = [];
+  for (let i = 0; i < linhas.length; i += 1000) {
+    const bloco = linhas.slice(i, i + 1000);
+    const r = await rpc(token, 'importar_arquivo', {
+      p_nome_arquivo: `ADVBOX (API) + Atlas — fotografia ${carimbo} (parte ${i / 1000 + 1})`,
+      p_hash_arquivo: await sha256('advbox|' + carimbo + '|' + i + '|' + JSON.stringify(bloco)),
+      p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: true,
+    });
+    if (r?.status !== 'concluida') throw new ErroAdvbox(500, 'importacao_falhou', `Parte ${i / 1000 + 1}: ${r?.mensagem ?? r?.status}`, r);
+    lote = r.lote_id; res.push(r);
+  }
+  return { lote_id: lote, linhas_atlas: atlas.length, linhas_advbox: adv.length,
+           novas: res.reduce((s, x) => s + (x.tarefas_novas ?? 0), 0), ja_conhecidas: res.reduce((s, x) => s + (x.tarefas_ja_conhecidas ?? 0), 0),
+           rejeitadas: res.reduce((s, x) => s + (x.rejeitadas ?? 0), 0) };
+}
+
+async function publicacoes(token: string, cfg: any) {
+  const ate = cfg.hoje as string; const de = somaDias(ate, -(Number(cfg.publicacoes_dias || 3) - 1));
+  const { itens, total } = await todas('/publications', { date_start: de, date_end: ate }, 100, 5000);
+  const r = await rpc(token, 'advbox_publicacoes_gravar', { p_de: de, p_ate: ate, p_total: total, p_itens: itens });
+  return { periodo: { de, ate }, lidas: itens.length, ...r };
+}
+
+async function processos(token: string) {
+  const { itens, total } = await todas('/lawsuits', {}, 1000, 30000);
+  let novos = 0, atualizados = 0;
+  for (let i = 0; i < itens.length; i += 2000) {
+    const r = await rpc(token, 'advbox_processos_gravar', { p_itens: itens.slice(i, i + 2000) });
+    novos += r.novos; atualizados += r.atualizados;
+  }
+  return { lidos: total, novos, atualizados };
+}
+
+// 0074 (02/12/2026): o cadastro no Atlas aceita no máximo 5.000 linhas por envio; manda em partes de 1.000 processos,
+// uma chamada ao banco por parte (cada uma com os seus 30 s). Só a última parte fecha a conta.
+async function enviarCadastro(token: string) {
+  const t: Record<string, number> = { linhas: 0, linhas_com_processo: 0, novos: 0, atualizados: 0, da_carteira: 0, partes: 0, total_processos: 0 };
+  let inicio: number | null = 0;
+  while (inicio !== null) {
+    const r = await rpc(token, 'advbox_processos_para_cadastro', { p_inicio: inicio, p_tamanho: 1000 });
+    for (const k of ['linhas', 'linhas_com_processo', 'novos', 'atualizados', 'da_carteira']) t[k] += Number(r?.[k] ?? 0);
+    t.partes++; t.total_processos = Number(r?.total_processos ?? 0);
+    inicio = r?.final ? null : Number(r?.proximo);
+    if (inicio !== null && (!Number.isFinite(inicio) || t.partes > 100)) throw new ErroAdvbox(500, 'cadastro_partes', 'Envio ao cadastro interrompido: resposta inesperada do banco.');
+  }
+  return t;
+}
+
+async function andamentos(token: string, cfg: any) {
+  const ate = cfg.hoje as string; const de = somaDias(ate, -Number(cfg.andamentos_dias || 7));
+  const { itens, total } = await todas('/last_movements', { date_start: de, date_end: ate }, 1000, 20000);
+  const r = await rpc(token, 'advbox_andamentos_gravar', { p_itens: itens });
+  return { periodo: { de, ate }, lidos: total, ...r };
+}
+
+async function criarTarefa(token: string, id: number) {
+  const d = await rpc(token, 'advbox_criacao_iniciar', { p_id: id });
+  try {
+    const j = await advbox('POST', '/posts', {}, d.payload);
+    const pid = Number(j.posts_id ?? j.id ?? j.data?.id);
+    if (!pid) return await rpc(token, 'advbox_criacao_resultado', { p_id: id, p_resultado: 'verificar', p_erro: 'O ADVBOX respondeu sem o ID da tarefa: confira.' });
+    return await rpc(token, 'advbox_criacao_resultado', { p_id: id, p_resultado: 'criada', p_posts_id: pid });
+  } catch (e) {
+    const err = e as ErroAdvbox;
+    // recusa clara da API (validação, token, permissão, limite): nada foi criado. Sem resposta / erro do servidor: pode ter sido.
+    const certo = err.status >= 400 && err.status < 500;
+    await rpc(token, 'advbox_criacao_resultado', { p_id: id, p_resultado: certo ? 'erro' : 'verificar', p_erro: err.message });
+    throw err;
+  }
+}
+
+async function conferirCriacao(token: string, id: number) {
+  const c = await rpc(token, 'advbox_criacao_para_conferir', { p_id: id });
+  // GET /posts com lawsuit_id devolve as pendentes do processo; criadas depois do pedido, do mesmo tipo e data
+  const { itens } = await todas('/posts', { lawsuit_id: c.lawsuit_id, task_id: c.tasks_id }, 1000, 5000);
+  const desde = new Date(c.criado_em).getTime() - 5 * 60_000;
+  const vistos = new Set<string>();
+  const achadas = itens.filter((p: any) => !vistos.has(String(p.id)) && vistos.add(String(p.id)) && String(p.date ?? '').slice(0, 10) === c.data_inicio
+    && new Date(String(p.created_at ?? '').replace(' ', 'T') + '-03:00').getTime() >= desde);
+  if (achadas.length === 1) return { ...(await rpc(token, 'advbox_criacao_resultado', { p_id: id, p_resultado: 'criada', p_posts_id: Number(achadas[0].id) })), achada: true };
+  if (achadas.length === 0) return { ...(await rpc(token, 'advbox_criacao_resultado', { p_id: id, p_resultado: 'erro',
+    p_erro: 'Conferido no ADVBOX: a tarefa não foi criada. O pedido pode ser enviado de novo.' })), achada: false };
+  return { id, situacao: 'verificar', achada: null, candidatas: achadas.map((p: any) => p.id),
+           mensagem: 'Mais de uma tarefa parecida no ADVBOX: confira na tela do ADVBOX.' };
+}
+
+function iguais(a: string, b: string) {
+  if (a.length !== b.length || a.length === 0) return false;
+  let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const AGENDAVEIS = ['tarefas', 'publicacoes', 'processos', 'andamentos'];
+
+Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return resp(405, { erro: 'Use POST' });
+  let token = req.headers.get('Authorization') ?? '';
+  if (!token.startsWith('Bearer ')) return resp(401, { erro: 'Faça login no painel.' });
+  let corpo: any = {}; try { corpo = await req.json(); } catch { return resp(400, { erro: 'JSON inválido' }); }
+  const acao = String(corpo.acao ?? '');
+  const segredo = (Deno.env.get('CRON_SECRET') ?? '').trim();
+  const cron = (req.headers.get('x-cron-secret') ?? '').trim();
+  const agendada = cron !== '';
+  if (agendada) {
+    const motivo = !segredo ? 'segredo CRON_SECRET não configurado na função'
+      : !SB_SERVICO ? 'chave de serviço indisponível na função'
+      : !AGENDAVEIS.includes(acao) ? 'ação não permitida para o agendamento'
+      : !iguais(cron, segredo) ? 'segredo diferente do guardado no Vault' : '';
+    if (motivo) return resp(401, { erro: 'Agendamento não autorizado.', motivo });
+    token = `Bearer ${SB_SERVICO}`;
+  }
+  const origem = agendada ? 'agendamento' : 'painel';
+  inicioExecucao = Date.now();
+  try {
+    const cfg = await rpc(token, 'advbox_conferir_acesso', { p_acao: acao });   // o banco confere quem chama
+    if (cfg?.api_url) API = String(cfg.api_url).replace(/\/+$/, '');
+    if (agendada && !cfg.agendamentos_ativos) return resp(200, { ok: true, pulada: 'agendamentos do ADVBOX desligados (advbox_agendamentos_ativos)' });
+    let r: any;
+    if (acao === 'testar') r = await testar(token);
+    else if (acao === 'tarefas') r = await tarefas(token, cfg, !agendada);   // no agendamento, a fotografia é a das 18:30 (atlas-sync)
+    else if (acao === 'publicacoes') r = await publicacoes(token, cfg);
+    else if (acao === 'processos') {
+      r = await processos(token);
+      if (corpo.enviar_cadastro === true && !agendada) r.cadastro_atlas = await enviarCadastro(token);
+    }
+    else if (acao === 'andamentos') r = await andamentos(token, cfg);
+    else if (acao === 'criar_tarefa') r = await criarTarefa(token, Number(corpo.id));
+    else if (acao === 'conferir_criacao') r = await conferirCriacao(token, Number(corpo.id));
+    else return resp(400, { erro: 'Ação desconhecida' });
+    await rpc(token, 'advbox_registrar_execucao', { p_acao: acao, p_origem: origem, p_ok: true, p_resumo: r ?? {} });
+    return resp(200, { ok: true, ...r });
+  } catch (e) {
+    const err = e as ErroAdvbox;
+    try { await rpc(token, 'advbox_registrar_execucao', { p_acao: acao || '?', p_origem: origem, p_ok: false,
+            p_resumo: { code: err.code, status: err.status }, p_erro: err.message }); } catch { /* sem registro */ }
+    const st = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+    return resp(st, { erro: err.message, code: err.code ?? 'erro' });
+  }
+});

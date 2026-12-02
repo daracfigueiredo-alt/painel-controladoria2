@@ -17,6 +17,10 @@
 //                    + double check Webjur × Atlas + relatório diário. Só LÊ o Atlas.
 //                    Também pode ser chamada pelo agendamento (pg_cron), com o segredo CRON_SECRET:
 //                    nesse caso roda com a chave de serviço (sem usuário).
+//   justificativa_comentario -> (0070) a extensão pergunta, na conclusão, se o responsável já justificou num comentário
+//                    da tarefa no Atlas (list_task_comments); devolve só o comentário que vale como justificativa.
+//   (0070) o ciclo dos workflows também grava no Atlas, como comentário, as justificativas de conclusão dadas na extensão;
+//   o fim do expediente aceita como justificativa o comentário do responsável nas conclusões ainda sem justificativa.
 import { tarefaParaLinha, usuariosDasTarefas, semRepetir, emBlocos, comBloco } from './mapear.js';
 
 const ATLAS_URL = Deno.env.get('ATLAS_API_URL') ?? 'https://tdhgpaurcjinhbandmvb.supabase.co/functions/v1/client-webhook';
@@ -91,6 +95,69 @@ async function sha256(texto: string) {
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
 
+let ultimasTarefas = new Map<string, string[]>();   // id da tarefa -> responsáveis (última sincronização)
+
+// 0070: comentário do responsável que vale como justificativa da conclusão (o mais recente, com o mínimo de caracteres).
+// Os comentários que a própria controladoria grava ("Justificativa da conclusão — ...") não contam.
+const PREFIXO_NOSSO = 'Justificativa da conclusão —';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function comentarioJustificativa(taskId: string, autores: string[], minimo: number) {
+  const quem = new Set(autores.map(a => a.toLowerCase()));
+  let melhor: any = null; let cursor: string | null = null; let paginas = 0;
+  do {
+    const j = await atlas('list_task_comments', { taskId, ...(cursor ? { cursor } : {}) });
+    for (const c of j.comments ?? []) {
+      const texto = String(c.body ?? '').replace(/\s+/g, ' ').trim();
+      if (!quem.has(String(c.author_id ?? '').toLowerCase()) || texto.length < minimo || texto.startsWith(PREFIXO_NOSSO)) continue;
+      if (!melhor || String(c.created_at) > String(melhor.created_at)) melhor = { ...c, texto };
+    }
+    cursor = j.hasMore ? j.nextCursor : null;
+  } while (cursor && ++paginas < 10);
+  return melhor ? { comment_id: String(melhor.id), texto: melhor.texto, autor_id: melhor.author_id, autor: melhor.author_name ?? null,
+                    em: melhor.created_at } : null;
+}
+
+// 0070: grava no Atlas os comentários da fila (justificativas dadas na extensão)
+async function enviarComentarios(token: string) {
+  const r: Record<string, unknown> = { enviados: 0, erros: 0 };
+  const lista = await rpc(token, 'atlas_comentarios_para_enviar', { p_limite: 20 });
+  for (const c of lista ?? []) {
+    try {
+      const j = await atlas('add_task_comment', { taskId: c.atlas_task_id, body: c.corpo });
+      await rpc(token, 'atlas_comentario_resultado', { p_id: c.id, p_ok: true, p_comment_id: j.commentId ?? null });
+      (r.enviados as number)++;
+    } catch (e) {
+      const err = e as ErroAtlas; (r.erros as number)++; r.ultimo_erro = err.message;
+      await rpc(token, 'atlas_comentario_resultado', { p_id: c.id, p_ok: false, p_erro: `${err.code ?? ''} ${err.message}`.trim() });
+      if (CODIGOS_PARAR.has(err.code) || err.code === 'key_author_required' || err.status === 401 || err.status === 403) { r.parado = err.code; break; }
+    }
+  }
+  return r;
+}
+
+// 0070: rede de segurança do fim do expediente — conclusão sem justificativa, mas o responsável comentou no Atlas
+async function justificativasPorComentario(token: string) {
+  const r: Record<string, unknown> = { conferidas: 0, aceitas: 0, sem_responsaveis: 0 };
+  const lista = await rpc(token, 'atlas_conclusoes_sem_justificativa', { p_dias: 3, p_limite: 40 });
+  for (const t of lista ?? []) {
+    const autores = ultimasTarefas.get(String(t.atlas_id).toLowerCase()) ?? [];
+    if (!autores.length) { (r.sem_responsaveis as number)++; continue; }
+    try {
+      const c = await comentarioJustificativa(t.atlas_id, autores, 15);
+      (r.conferidas as number)++;
+      if (c) {
+        await rpc(token, 'atlas_justificativa_por_comentario', { p_atlas_id: t.atlas_id, p_texto: c.texto, p_comment_id: c.comment_id,
+          p_autor_id: c.autor_id, p_autor_nome: c.autor, p_comentado_em: c.em });
+        (r.aceitas as number)++;
+      }
+    } catch (e) {
+      const err = e as ErroAtlas; r.ultimo_erro = err.message;
+      if (CODIGOS_PARAR.has(err.code) || err.status === 401 || err.status === 403) { r.parado = err.code; break; }
+    }
+  }
+  return r;
+}
+
 async function sincronizar(token: string) {
   const inicio = new Date();
   const dias = Number((await rpc(token, 'atlas_parametro', { p_chave: 'atlas_concluidas_dias' })) ?? 90) || 90;
@@ -98,10 +165,16 @@ async function sincronizar(token: string) {
   const abertas = await todasAsPaginas({ status: ['todo', 'doing'] });
   const concluidas = await todasAsPaginas({ status: ['done'], updatedSince: desde });
   const tarefas = semRepetir([...abertas, ...concluidas]);
+  ultimasTarefas = new Map(tarefas.map(t => [String(t.id).toLowerCase(), (t.assignees || []).map((a: any) => String(a.user_id || '').toLowerCase()).filter(Boolean)]));
   if (tarefas.length === 0) throw new ErroAtlas(422, 'sem_tarefas', 'O Atlas não devolveu nenhuma tarefa: nada foi gravado.');
 
   const nomes = await rpc(token, 'atlas_mapear_usuarios', { p_usuarios: usuariosDasTarefas(tarefas) });
   const linhas = tarefas.map(t => tarefaParaLinha(t, nomes));
+  // 0072: a base atual é uma fotografia só. Com advbox_tarefas_na_base ligado, as tarefas do ADVBOX lidas pela API
+  // (último retrato, advbox-sync) entram junto; desligado ou sem a 0072, a lista vem vazia e nada muda.
+  let linhasAdvbox: any[] = [];
+  try { linhasAdvbox = (await rpc(token, 'advbox_linhas_para_base', {})) ?? []; } catch { /* sem 0072 */ }
+  linhas.push(...linhasAdvbox);
   const carimbo = inicio.toISOString();
   let lote: number | null = null; const resultados: any[] = [];
   for (const [i, bloco] of emBlocos(linhas, 1000).entries()) {
@@ -119,6 +192,7 @@ async function sincronizar(token: string) {
   let wf: any = null;
   try { wf = await rpc(token, 'wf_registrar_atlas', { p_itens: concluidas.map(t => ({ id: t.id, status: t.status })) }); } catch { /* sem 0061 */ }
   return {
+    tarefas_advbox: linhasAdvbox.length,
     workflows_concluidas: wf?.concluidas ?? 0,
     inicios_por_andamento: andamento?.registrados ?? 0,
     lote_id: lote, tarefas: tarefas.length, abertas: abertas.length, concluidas_recentes: concluidas.length,
@@ -239,6 +313,7 @@ async function cicloWorkflows(token: string, origem: string) {
       }
     }
   }
+  try { r.comentarios = await enviarComentarios(token); } catch (e) { r.comentarios = { erro: (e as Error).message }; }   // 0070
   await rpc(token, 'wf_registrar_ciclo', { p_inicio: inicio.toISOString(), p_origem: origem, p_resultado: r });
   return { ...r, segundos: Math.round((Date.now() - inicio.getTime()) / 1000) };
 }
@@ -252,6 +327,7 @@ async function fimExpediente(token: string) {
   await passo('tarefas', () => sincronizar(token));
   await passo('intimacoes', () => sincronizarIntimacoes(token));
   await passo('produtividade', () => produtividade(token));
+  await passo('justificativas_por_comentario', () => justificativasPorComentario(token));   // 0070
   await passo('double_check', async () => ({ resumo: await rpc(token, 'double_check_atlas_executar', { p_dia: null, p_origem: 'automatico' }) }));
   return etapas;
 }
@@ -283,7 +359,14 @@ Deno.serve(async req => {
   }
   try {
     // o banco confere quem chama (controladoria; líder só executa as próprias solicitações) antes de qualquer chamada ao Atlas
-    await rpc(token, 'atlas_conferir_acesso', { p_acao: String(corpo.acao ?? '') });
+    const acesso = await rpc(token, 'atlas_conferir_acesso', { p_acao: String(corpo.acao ?? '') });
+    if (corpo.acao === 'justificativa_comentario') {   // 0070: extensão, na conclusão
+      const taskId = String(corpo.taskId ?? '');
+      const autores = (Array.isArray(corpo.autores) ? corpo.autores : []).map(String).filter((a: string) => UUID.test(a)).slice(0, 20);
+      if (!UUID.test(taskId) || !autores.length) return resp(400, { erro: 'Tarefa ou responsáveis inválidos' });
+      const c = await comentarioJustificativa(taskId, autores, Number(acesso?.minimo) || 15);
+      return resp(200, { ok: true, justificativa: c });
+    }
     if (corpo.acao === 'testar') {
       const w = await atlas('whoami', {});
       return resp(200, { ok: true, escritorio: w.tenant?.name, plano: w.plan, permissoes: w.permissions,
