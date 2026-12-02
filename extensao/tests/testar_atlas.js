@@ -1,4 +1,4 @@
-/* Testes da extensão no Atlas Gestor (0.5.0, 11/11/2026; 0.7.0, 17/11/2026) — dados FICTÍCIOS.
+/* Testes da extensão no Atlas Gestor (0.5.0, 11/11/2026; 0.7.0, 17/11/2026; 0.8.0, 28/11/2026) — dados FICTÍCIOS.
  * Parte 1: regras puras (lib/atlas_regras.js).
  * Parte 2: página SIMULADA no endereço do Atlas (Chromium), com a ponte (atlas_ponte.js) e o
  * script da extensão (atlas_content.js) de verdade; o "background" e a "API do Atlas" são
@@ -89,6 +89,12 @@ const PAGINA = `<!doctype html><html><head><meta charset="utf-8"><title>Atlas Ge
     modalidade: { nome: 'Contestação', ativa: false, link_treinamento: 'https://treinamento.exemplo/c', link_notebooklm: 'https://notebooklm.google.com/notebook/x', orientacoes: 'Orientação fictícia' },
     checklist: [{ id: 'prazos', texto: 'Conferi os prazos', marcado: false }, { id: 'notebooklm', texto: 'Conferi no NotebookLM', marcado: false }],
     anexos: [], pendencias: ['Checklist: Conferi os prazos', 'Anexar a peça produzida', 'Anexar o parecer de autoavaliação'] };
+  // 0.8.0: decisões do workflow (0069)
+  const wfDecidir = []; let wf = { encontrada: false };
+  let comentarioJust = null; const pedidosComentario = [];   // 0.8.1
+  let wfPend = [{ instancia_id: 9, raiz_id: 9, fluxo: 'Apelação', cnj: '0000001-11.2026.8.26.0001', cliente: 'C001 - CLIENTE FICTÍCIO', advogado: 'Ana Teste',
+    etapa_titulo: 'ANALISAR APELAÇÃO', concluida_em: '2026-11-27T20:00:00Z', motivo: 'concluida_sem_resposta',
+    perguntas: [{ chave: 'interpor', pergunta: 'Vai interpor/apresentar: Apelação?', quem: 'advogado', tipo: 'booleana' }] }];
   const exc = { encontrada: true, ativa: false, d4: '2026-11-19', pf_judicial: '2026-11-25', pode_definir: true, justificativa_minima: 15 }; const excChamadas = [];
   await pag.route('https://gestor.atlasjus.com/**', r => r.fulfill({ contentType: 'text/html', body: PAGINA }));
   await pag.route(BASE + '**', async r => {
@@ -102,6 +108,11 @@ const PAGINA = `<!doctype html><html><head><meta charset="utf-8"><title>Atlas Ge
   await pag.exposeFunction('__bg', msg => {
     if (msg.tipo === 'status') return { ok: true, dados: Object.assign(st(), cenario) };
     if (msg.tipo === 'evento') { eventos.push(msg.evento); if (msg.evento.p_tipo === 'inicio_tratativa') cenario.inicio_tratativa_em = '2026-11-11T13:00:00Z'; return { ok: true, dados: { status: 'registrado' } }; }
+    if (msg.tipo === 'justificativa_comentario') { pedidosComentario.push(msg); return { ok: true, dados: comentarioJust }; }
+    if (msg.tipo === 'wf_decisoes') return { ok: true, dados: Object.assign({}, wf) };
+    if (msg.tipo === 'wf_pendencias') return { ok: true, dados: wfPend.slice() };
+    if (msg.tipo === 'wf_decidir') { wfDecidir.push(msg); wf = Object.assign({}, wf, { perguntas: [], exige_na_conclusao: false });
+      wfPend = wfPend.filter(x => x.instancia_id !== msg.instancia_id); return { ok: true, dados: true }; }
     if (msg.tipo === 'execucao') return { ok: true, dados: Object.assign({}, execucao) };   // 0039
     if (msg.tipo === 'execucao_marcar') { execChamadas.push(msg); execucao.checklist.find(i => i.id === msg.item).marcado = msg.marcado; return { ok: true, dados: execucao }; }
     if (msg.tipo === 'anexo') { execChamadas.push(Object.assign({}, msg, { base64: msg.base64.length })); return { ok: true, dados: execucao }; }
@@ -239,6 +250,67 @@ const PAGINA = `<!doctype html><html><head><meta charset="utf-8"><title>Atlas Ge
   const ini = eventos.slice(nEv2).find(e => e.p_tipo === 'inicio_tratativa');
   check('0.7.0 "Em andamento": grava no Atlas sem diálogo e registra o início', `1|0|${T2}|status_em_andamento_atlas`,
     `${noServidor.length}|${await pag.locator('dialog.oc-dialogo').count()}|${ini && ini.p_advbox_id}|${ini && ini.p_evidencia.acao}`);
+  // 0.8.0: decisões do workflow
+  check('0.8.0 Aviso de decisões pendentes ao abrir o Atlas', 'Controladoria: 1 decisão(ões) do workflow pendente(s)', await pag.textContent('.oc-wf-aviso'));
+  await pag.click('.oc-wf-aviso');
+  await pag.waitForSelector('dialog.oc-dialogo .oc-pend-item');
+  check('0.8.0 Pendência mostra o fluxo, o processo e o motivo', 'true|true',
+    `${/Apelação — 0000001-11\.2026\.8\.26\.0001/.test(await pag.textContent('.oc-pend-item'))}|${/sem a decisão/.test(await pag.textContent('.oc-pend-item'))}`);
+  await pag.click('.oc-pend-item .oc-btn');
+  check('0.8.0 Sem marcar: pede para responder', 'true', /Responda todas/.test(await pag.textContent('.oc-pend-item .oc-erro')));
+  await pag.check('.oc-pend-item input[value="nao"]');
+  await pag.click('.oc-pend-item .oc-btn');
+  await pag.waitForFunction(() => /Registrada/.test(document.querySelector('.oc-pend-item').textContent));
+  check('0.8.0 Pendência registrada pelo aviso (instância e resposta)', '9|{"interpor":false}|true',
+    `${wfDecidir[0].instancia_id}|${JSON.stringify(wfDecidir[0].respostas)}|${/aviso de pendências/.test(wfDecidir[0].nota)}`);
+  await pag.waitForTimeout(200);
+  check('0.8.0 Sem pendências: o aviso some', 0, await pag.locator('.oc-wf-aviso').count());
+  await pag.click('dialog.oc-dialogo .oc-acoes .oc-btn-sec');
+  // perguntas na janela da tarefa
+  wf = { encontrada: true, instancia_id: 5, raiz_id: 5, fluxo: 'Apelação', cnj: '4001752-47.2026.8.26.0318', etapa: 'analise', pode_decidir: true,
+    perguntas: [{ chave: 'interpor', pergunta: 'Vai interpor/apresentar: Apelação?', quem: 'advogado', tipo: 'booleana' }], exige_na_conclusao: true };
+  await pag.evaluate(() => { document.querySelector('[role=dialog]').remove(); });
+  await pag.waitForTimeout(300);
+  await pag.evaluate(() => window.abrirTarefa());
+  await pag.waitForSelector('.oc-wf fieldset');
+  check('0.8.0 Janela da tarefa mostra a pergunta do fluxo', 'true', /Vai interpor\/apresentar: Apelação\?/.test(await pag.textContent('.oc-wf')));
+  // concluir sem responder: diálogo obrigatório; cancelar não grava
+  cenario.inicio_tratativa_em = '2026-11-11T10:00:00Z'; noServidor.length = 0;
+  const pW1 = pag.evaluate(() => salvar('tasks?id=eq.' + T1, 'PATCH', { status: 'done' }));
+  await pag.waitForSelector('dialog.oc-dialogo .oc-perguntas');
+  check('0.8.0 Concluir com decisão pendente: diálogo das decisões', 'Controladoria: decisões do fluxo', await pag.textContent('dialog.oc-dialogo h2'));
+  await pag.click('dialog.oc-dialogo .oc-btn-sec'); await pW1;
+  check('0.8.0 Cancelar: a conclusão não chega ao Atlas', '0|true|1', `${noServidor.length}|${/responda às decisões/.test(await pag.textContent('#erro'))}|${wfDecidir.length}`);
+  // responder e concluir (depois vem a justificativa da conclusão)
+  const pW2 = pag.evaluate(() => salvar('tasks?id=eq.' + T1, 'PATCH', { status: 'done' }));
+  await pag.waitForSelector('dialog.oc-dialogo .oc-perguntas');
+  await pag.check('dialog.oc-dialogo input[value="sim"]');
+  await pag.click('dialog.oc-dialogo .oc-btn:not(.oc-btn-sec)');
+  await pag.waitForSelector('dialog.oc-dialogo textarea');
+  await pag.fill('dialog.oc-dialogo textarea', 'Análise feita: cabe apelação, prazo conferido');
+  await pag.click('dialog.oc-dialogo .oc-btn:not(.oc-btn-sec)'); await pW2;
+  await pag.waitForTimeout(300);
+  check('0.8.0 Decisão registrada antes da conclusão e a conclusão chega ao Atlas', '5|{"interpor":true}|1',
+    `${wfDecidir[1].instancia_id}|${JSON.stringify(wfDecidir[1].respostas)}|${noServidor.length}`);
+  // quem não decide (ex.: assistente) conclui sem o diálogo de decisões
+  wf = { encontrada: true, instancia_id: 5, pode_decidir: false, perguntas: [], exige_na_conclusao: false }; noServidor.length = 0;
+  const pW3 = pag.evaluate(() => salvar('tasks?id=eq.' + T1, 'PATCH', { status: 'done' }));
+  await pag.waitForSelector('dialog.oc-dialogo textarea');
+  check('0.8.0 Sem decisão a tomar: só a justificativa da conclusão', 0, await pag.locator('dialog.oc-dialogo .oc-perguntas').count());
+  await pag.fill('dialog.oc-dialogo textarea', 'Documentos solicitados ao cliente por e-mail'); await pag.click('dialog.oc-dialogo .oc-btn:not(.oc-btn-sec)'); await pW3;
+  await pag.waitForTimeout(200);
+  check('0.8.0 Conclusão sem decisões chega ao Atlas', 1, noServidor.length);
+  // 0.8.1: o responsável já justificou num comentário do Atlas -> a conclusão passa sem diálogo
+  check('0.8.1 Sem comentário: a extensão perguntou ao servidor pelos responsáveis da tarefa', `true|${U1}`,
+    `${pedidosComentario.length > 0}|${(pedidosComentario[pedidosComentario.length - 1] || { autores: [] }).autores.join(',')}`);
+  comentarioJust = { comment_id: 'c3', texto: 'Cliente enviou os extratos; manifestação protocolada.', autor: 'Ana Teste', em: '2026-11-27T12:00:00Z' };
+  noServidor.length = 0; const nEv3 = eventos.length;
+  await pag.evaluate(() => salvar('tasks?id=eq.' + T1, 'PATCH', { status: 'done' }));
+  await pag.waitForTimeout(400);
+  const evC = eventos.slice(nEv3).find(e => e.p_tipo === 'tentativa_conclusao');
+  check('0.8.1 Com comentário do responsável: conclui sem diálogo e chega ao Atlas', '0|1', `${await pag.locator('dialog.oc-dialogo').count()}|${noServidor.length}`);
+  check('0.8.1 Evento leva o texto do comentário e a origem', `permitida_apos_validacao|Cliente enviou os extratos; manifestação protocolada.|comentario_atlas|c3`,
+    `${evC && evC.p_estado_trava}|${evC && evC.p_justificativa}|${evC && evC.p_evidencia.justificativa_origem}|${evC && evC.p_evidencia.comment_id}`);
   check('Dados do usuário além de id e nome não saem da página', 'false', JSON.stringify(eventos).includes('NAO-DEVE-SAIR'));
   await navegador.close();
 

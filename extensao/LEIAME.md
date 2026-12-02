@@ -1,7 +1,19 @@
-# Extensão da Controladoria para o ADVBOX — versão de teste 0.3.2
+# Extensão da Controladoria para o ADVBOX e o Atlas — versão de teste 0.8.1
 
 A versão 0.2.0 foi ajustada à **estrutura real do ADVBOX**, conferida em 06/11/2026 em uma tarefa da própria controladoria, só com leitura. O que mudou em relação à 0.1 está em `docs/ETAPA5_EXTENSAO.md`.
 
+
+> **Atualização 0.8.1 (28/11/2026) — justificativa da conclusão no Atlas (migração 0070).**
+> - A justificativa dada na extensão ao concluir vai também para o **Atlas, como comentário da tarefa** ("Justificativa da conclusão — nome: texto"), em até 10 minutos. O comentário sai pela API, em nome do autor da chave do Atlas; o texto diz quem justificou.
+> - Se o **responsável já justificou num comentário da própria tarefa no Atlas** (15 caracteres ou mais), a extensão aceita esse comentário e **não pede a justificativa de novo** (aviso "justificativa aceita: comentário de …").
+> - Conclusão feita sem a extensão: no fim do expediente, o comentário do responsável também é aceito, e a tarefa não aparece no double check como "Conclusão sem justificativa".
+
+> **Atualização 0.8.0 (28/11/2026) — decisões do workflow no Atlas (migração 0069).**
+> - **Janela da tarefa:** nas tarefas de workflow com decisão pendente ("Vai interpor Apelação?", "Precisa de documentos?" etc.), o painel da controladoria mostra as perguntas e o botão **Registrar decisão**.
+> - **Concluir ou "Dar baixa na minha parte"** numa dessas tarefas abre antes o diálogo **"Controladoria: decisões do fluxo"**: sem responder, a conclusão não chega ao Atlas. Só pede a quem pode decidir (advogado do fluxo, líder da equipe, controladoria).
+> - **Aviso de pendências** (canto inferior direito do Atlas, ao abrir e a cada 10 minutos): para o advogado, as decisões de etapas que ele concluiu sem responder; para o **líder da equipe**, essas e as que só ele decide (aprovar a dispensa). Responde-se ali mesmo.
+> - Tarefa concluída sem a decisão (celular, sem a extensão) aparece também no **double check** (pendência da controladoria, gravidade 2) até alguém responder.
+> - **Instalar:** cada advogado e líder instala a extensão no Chrome (`chrome://extensions` › Modo do desenvolvedor › Carregar sem compactação › pasta `extensao`) e entra com o **e-mail e a senha do painel** no ícone da extensão. Quem já tem: **Recarregar**.
 
 > **Atualização 0.7.0 (17/11/2026) — Atlas Gestor.** A extensão atua também no Atlas (desde a 0.5.0, ver `docs/ETAPA11_ATLAS.md`). Na 0.7.0:
 > - **concluir ou "Dar baixa na minha parte"** pede uma **justificativa** (mínimo de 15 caracteres), depois de conferido o início da tratativa; sem justificativa, a conclusão não chega ao Atlas;

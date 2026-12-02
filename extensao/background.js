@@ -94,6 +94,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, responder) => {
       // 0037: exceção de D-4 (consulta; marcar/retirar só líder e controladoria — o banco confere)
       if (msg.tipo === 'excecao_d4') return responder({ ok: true, dados: await rpc('ext_excecao_d4', { p_advbox_id: msg.advbox_id,
         p_ativa: typeof msg.ativa === 'boolean' ? msg.ativa : null, p_justificativa: msg.justificativa || null }) });
+      // 0.8.1 (0070): comentário do responsável no Atlas que vale como justificativa da conclusão
+      if (msg.tipo === 'justificativa_comentario') {
+        const t = await token(); if (!t) throw new Error('sem_sessao');
+        const r = await fetch(`${C.SUPABASE_URL}/functions/v1/atlas-sync`, { method: 'POST',
+          headers: { apikey: C.SUPABASE_ANON_KEY, Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ acao: 'justificativa_comentario', taskId: msg.atlas_id, autores: (msg.autores || []).slice(0, 20) }) });
+        const j = await r.json().catch(() => null);
+        if (!r.ok) throw new Error((j && j.erro) || `HTTP ${r.status}`);
+        return responder({ ok: true, dados: j && j.justificativa });
+      }
+      // 0.8.0 (0069): decisões do workflow registradas no Atlas
+      if (msg.tipo === 'wf_decisoes') return responder({ ok: true, dados: await rpc('ext_wf_decisoes', { p_atlas_task_id: msg.atlas_id }) });
+      if (msg.tipo === 'wf_pendencias') return responder({ ok: true, dados: await rpc('ext_wf_pendencias', {}) });
+      if (msg.tipo === 'wf_decidir') return responder({ ok: true, dados: !!(await rpc('wf_decidir', { p_instancia: msg.instancia_id, p_respostas: msg.respostas, p_nota: msg.nota || null })) });
       if (msg.tipo === 'reedicao') return responder({ ok: true, dados: await rpc('ext_registrar_reedicao', { p_antigo: msg.antigo, p_novo: msg.novo, p_snap_novo: msg.snap_novo || {}, p_snap_antigo: msg.snap_antigo || {} }) });
       if (msg.tipo === 'inicios') return responder({ ok: true, dados: await rpc('ext_inicios_por_ids', { p_ids: (msg.ids || []).slice(0, 200) }) });
       if (msg.tipo === 'intimacoes_conhecidas') return responder({ ok: true, dados: await rpc('ext_intimacoes_conhecidas', { p_posts: msg.posts || [] }) });

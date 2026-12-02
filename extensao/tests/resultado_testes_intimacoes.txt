@@ -21,4 +21,4 @@ OK    | Tela paginada: aviso "INCOMPLETA" ao usuário                           
 OK    | Intimação já conhecida no banco: janela não é aberta de novo                | esperado: false|true | obtido: false|true
 OK    | Recusa do ADVBOX (HTTP 413): varredura interrompida e marcada com erro      | esperado: true|3 | obtido: true|3
 
-22/22 OK — 18/11/2026, 13:54:53
+22/22 OK — 02/12/2026, 13:14:12

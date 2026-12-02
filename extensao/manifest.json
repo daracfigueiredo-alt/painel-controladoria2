@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Controladoria Oliveira e Camilo — Atlas e ADVBOX (teste)",
-  "version": "0.7.0",
-  "description": "Registra o início da tratativa e aplica as regras da controladoria nas tarefas do Atlas Gestor e do ADVBOX; lê as intimações do ADVBOX para o double check. Versão de teste.",
+  "version": "0.8.1",
+  "description": "Registra o início da tratativa e aplica as regras da controladoria nas tarefas do Atlas Gestor e do ADVBOX; registra as decisões do workflow no Atlas; lê as intimações do ADVBOX para o double check. Versão de teste.",
   "permissions": [
     "storage",
     "alarms"
