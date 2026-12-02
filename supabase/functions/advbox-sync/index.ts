@@ -129,8 +129,17 @@ async function testar(token: string) {
 
 async function tarefas(token: string, cfg: any, gravarBase: boolean) {
   const inicio = new Date(); const hoje = cfg.hoje as string;
-  // 1) pendentes e concluídas com data a partir de advbox_tarefas_desde (até 1 ano à frente)
-  const porData = await todas('/posts', { date_start: cfg.tarefas_desde, date_end: somaDias(hoje, 365) }, 1000);
+  // 1) pendentes e concluídas com data a partir de advbox_tarefas_desde (até 1 ano à frente).
+  //    A API recusa intervalo maior que 1 ano (erro real de 01/12/2026, 19:27): lê em janelas de até 365 dias.
+  const fim = somaDias(hoje, 365);
+  const porData = { itens: [] as any[], total: 0 };
+  for (let ini = String(cfg.tarefas_desde), n = 0; ini <= fim; n++) {
+    if (n > 20) throw new ErroAdvbox(500, 'janelas_demais', 'advbox_tarefas_desde muito antigo: mais de 20 anos de tarefas.');
+    const ate = somaDias(ini, 364) < fim ? somaDias(ini, 364) : fim;
+    const j = await todas('/posts', { date_start: ini, date_end: ate }, 1000);
+    porData.itens.push(...j.itens); porData.total += j.total;
+    ini = somaDias(ate, 1);
+  }
   // 2) concluídas nos últimos N dias (inclusive as com data anterior ao corte)
   const concl = await todas('/posts', { completed_start: somaDias(hoje, -Number(cfg.concluidas_dias || 90)), completed_end: hoje }, 1000);
   const mapa = new Map<string, any>();

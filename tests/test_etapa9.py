@@ -31,7 +31,8 @@ COLAB_PODE = {"ext_analise_fila", "ext_inicios_por_ids", "ext_registrar_evento",
               "is_admin", "meu_colaborador_id", "tratativa_da_tarefa", "tratativas_visiveis", "_auditoria_categoria",
               "ext_excecao_d4", "_excecao_d4_em",
               "ext_execucao", "ext_execucao_marcar", "ext_anexo_registrar", "solicitacoes_listar", "minha_pauta", "audiencias_painel",
-              "solicitacao_reagendamento_pedir", "solicitacao_cancelar"}   # 0058: o peticionador pede e cancela o próprio reagendamento   # 0051: o advogado vê as audiências em que foi designado   # 0037: consulta da exceção de D-4 (marcar só líder/controladoria)
+              "solicitacao_reagendamento_pedir", "solicitacao_cancelar",
+              "wf_listar", "ext_wf_decisoes", "ext_wf_pendencias"}   # 0063/0069: o advogado vê só os fluxos dele (os outros: lista vazia / "sem_acesso")   # 0058: o peticionador pede e cancela o próprio reagendamento   # 0051: o advogado vê as audiências em que foi designado   # 0037: consulta da exceção de D-4 (marcar só líder/controladoria)
 fns = q("""select p.proname || chr(9) || coalesce(array_to_string(array(select format_type(t,null) from unnest(p.proargtypes) t), ','), '')
              from pg_proc p join pg_namespace n on n.oid=p.pronamespace
             where n.nspname='public' and p.prosecdef and has_function_privilege('authenticated', p.oid, 'execute') order by 1""").splitlines()
