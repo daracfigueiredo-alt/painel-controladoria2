@@ -26,6 +26,8 @@
     { id: 'reagendamentos',grupo: 'geral',  nome: 'Reagendamentos',                etapa: 4, abrir: c => window.Riscos.reagendamentos(c, contexto) },
     { id: 'tratativa',     grupo: 'geral',  nome: 'Tratativa',                     etapa: 4, abrir: c => window.Riscos.tratativa(c, contexto) },
     { id: 'audiencias',    grupo: 'geral',  nome: 'Audiências',                    etapa: 16, abrir: c => window.Audiencias.abrir(c, contexto) },
+    // Documentos enviados pelos clientes no ChatGuru (0077): todos os perfis; o banco filtra pela equipe do cliente.
+    { id: 'documentos-clientes', grupo: 'geral', nome: 'Documentos do cliente',    etapa: 26, abrir: c => window.DocumentosClientes.abrir(c, contexto) },
     { id: 'minha-pauta',   grupo: 'atlas',  nome: 'Minha pauta',                   etapa: 12, abrir: c => window.Gestao.minhaPauta(c, contexto) },
     { id: 'workflows',     grupo: 'atlas',  nome: 'Workflows jurídicos',           etapa: 20, abrir: c => window.Workflows.abrir(c, contexto) },
     { id: 'workflows-modelos', grupo: 'atlas', nome: 'Modelos de workflow',         etapa: 20, papeis: ['admin', 'diretoria'], abrir: c => window.WorkflowsModelos.abrir(c, contexto) },

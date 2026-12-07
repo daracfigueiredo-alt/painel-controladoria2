@@ -435,3 +435,9 @@ button.tag-botao:hover { text-decoration: underline; text-underline-offset: 2px;
 
 /* Financeiro (0076) */
 .tab tr.linha-total td { font-weight: 650; border-top: 2px solid var(--borda); background: var(--fundo, transparent); }
+
+/* Documentos do cliente (0077) */
+.docs-lista .docs-categoria { max-width: 11rem; font: inherit; font-size: .85rem; }
+.docs-lista td .tag { white-space: nowrap; margin-left: 0; }
+.docs-acoes { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 8.5rem; }
+.docs-ficha .docs-rotulo { font-weight: 600; color: var(--sutil); width: 12rem; white-space: nowrap; }
