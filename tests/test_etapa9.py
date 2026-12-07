@@ -32,7 +32,8 @@ COLAB_PODE = {"ext_analise_fila", "ext_inicios_por_ids", "ext_registrar_evento",
               "ext_excecao_d4", "_excecao_d4_em",
               "ext_execucao", "ext_execucao_marcar", "ext_anexo_registrar", "solicitacoes_listar", "minha_pauta", "audiencias_painel",
               "solicitacao_reagendamento_pedir", "solicitacao_cancelar",
-              "wf_listar", "ext_wf_decisoes", "ext_wf_pendencias"}   # 0063/0069: o advogado vê só os fluxos dele (os outros: lista vazia / "sem_acesso")   # 0058: o peticionador pede e cancela o próprio reagendamento   # 0051: o advogado vê as audiências em que foi designado   # 0037: consulta da exceção de D-4 (marcar só líder/controladoria)
+              "wf_listar", "ext_wf_decisoes", "ext_wf_pendencias",
+              "docs_clientes_listar", "docs_clientes_resumo", "_docs_caminho_visivel"}   # 0077: a equipe do cliente vê os documentos dela (os demais: lista vazia)   # 0063/0069: o advogado vê só os fluxos dele (os outros: lista vazia / "sem_acesso")   # 0058: o peticionador pede e cancela o próprio reagendamento   # 0051: o advogado vê as audiências em que foi designado   # 0037: consulta da exceção de D-4 (marcar só líder/controladoria)
 fns = q("""select p.proname || chr(9) || coalesce(array_to_string(array(select format_type(t,null) from unnest(p.proargtypes) t), ','), '')
              from pg_proc p join pg_namespace n on n.oid=p.pronamespace
             where n.nspname='public' and p.prosecdef and has_function_privilege('authenticated', p.oid, 'execute') order by 1""").splitlines()
@@ -45,7 +46,8 @@ for l in fns:
         negado = rc != 0 and any(s in err for s in ("Somente", "sem perfil", "42501", "Acesso restrito"))   # 0076: "Acesso restrito à diretoria e ao administrador"
         if nome in COLAB_PODE and rot == "colaborador": continue
         if nome in ("is_admin", "meu_colaborador_id", "tratativa_da_tarefa", "tratativas_visiveis", "ext_analise_fila", "_auditoria_categoria", "_excecao_d4_em",
-                    "_pode_planejar", "meu_papel", "meus_colaboradores", "pode_ler_tudo", "pode_trabalhar_tarefa", "planejamento_colaboradores"): continue  # 0038-0040: falso/vazio sem perfil  # devolvem vazio/falso sem perfil
+                    "_pode_planejar", "meu_papel", "meus_colaboradores", "pode_ler_tudo", "pode_trabalhar_tarefa", "planejamento_colaboradores",
+                    "_docs_caminho_visivel"): continue  # 0038-0040: falso/vazio sem perfil  # devolvem vazio/falso sem perfil
         if not negado: falhas.append(f"{nome} ({rot}): {err[:80] or 'aceito'}")
 check(f"Todas as {len(fns)} funções SECURITY DEFINER recusam quem não deve (colaborador / sem perfil)", "", " | ".join(falhas))
 check("Sem perfil: is_admin falso e fila da extensão sem acesso", "f|false", q("select is_admin()", SEM) + "|" + str(J("select ext_analise_fila()", SEM)["admin"]).lower())
