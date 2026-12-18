@@ -106,7 +106,10 @@
       case 'testar': return `Conectado ao ADVBOX: ${num(r.usuarios)} usuários e ${num(r.tipos_de_tarefa)} tipos de tarefa. ${num(r.colaboradores_ligados)} usuário(s) ligado(s) a colaboradores pelo nome.`;
       case 'tarefas': return `${num(r.lidas)} tarefas lidas em ${r.segundos} s (${num(r.retrato.pendentes)} pendentes, ${num(r.retrato.concluidas)} concluídas, ${num(r.retrato.sem_responsavel)} sem responsável). ` +
         (r.base ? `Base atualizada: lote #${r.base.lote_id}, ${num(r.base.linhas_atlas)} do Atlas + ${num(r.base.linhas_advbox)} do ADVBOX; ${num(r.base.novas)} novas, ${num(r.base.rejeitadas)} rejeitadas.`
-                : 'As tarefas ainda NÃO entram na base (opção desligada abaixo).');
+                : 'As tarefas ainda NÃO entram na base (opção desligada abaixo).') +
+        (r.leitura ? ` Leitura: ${num(r.leitura.total_api)} informadas pelo ADVBOX, ${num(r.leitura.unicos)} únicas recebidas` +
+          (r.leitura.repetidos ? `, ${num(r.leitura.repetidos)} repetidas descartadas` : '') + '.' : '') +
+        (r.aviso ? ' Atenção: ' + r.aviso : '');
       case 'publicacoes': return `${num(r.lidas)} publicações recebidas de ${data(r.periodo.de)} a ${data(r.periodo.ate)} (${num(r.novas)} novas). ` +
         (r.completa ? 'Leitura completa: vale para o double check.' : 'Leitura incompleta: não serve para concluir ausência.');
       case 'processos': return `${num(r.lidos)} processos lidos (${num(r.novos)} novos, ${num(r.atualizados)} atualizados).` +

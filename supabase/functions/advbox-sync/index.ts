@@ -98,6 +98,57 @@ async function todas(caminho: string, params: Record<string, unknown>, limite: n
   return { itens, total };
 }
 
+// ---- tarefas (/posts): leitura tolerante (18/12/2026)
+// Erro real: "/posts: lidos 725 de 760" e "727 de 763" — o totalCount da API passava da quantidade que a listagem
+// devolvia, e a função descartava tudo. Aqui: junta por id (sem duplicar), guarda o diagnóstico de cada página,
+// faz uma segunda passada só para completar e aceita uma diferença pequena (gravando um aviso).
+// As outras leituras (publicações, processos, andamentos) continuam com todas(), sem mudança.
+export const TOLERANCIA_ABS = 40, TOLERANCIA_PCT = 0.02;
+export const tolerancia = (total: number) => Math.max(TOLERANCIA_ABS, Math.ceil(total * TOLERANCIA_PCT));
+
+export async function lerPosts(params: Record<string, unknown>, limite = 1000, maxItens = 20000) {
+  const mapa = new Map<string, any>();
+  const paginas: any[] = [];
+  let total = 0, maiorPagina = 0;
+  const passada = async (n: number) => {
+    let offset = 0, voltas = 0;
+    for (;;) {
+      const j = await advbox('GET', '/posts', { ...params, limit: limite, offset });
+      const dados: any[] = Array.isArray(j.data) ? j.data : [];
+      const tot = Number(j.totalCount ?? dados.length);
+      if (Number.isFinite(tot)) total = Math.max(total, tot);
+      let novos = 0, repetidos = 0, semId = 0;
+      for (const p of dados) {
+        if (p == null || p.id == null) { semId++; continue; }
+        const k = String(p.id);
+        if (mapa.has(k)) repetidos++; else { mapa.set(k, p); novos++; }
+      }
+      maiorPagina = Math.max(maiorPagina, dados.length);
+      paginas.push({ passada: n, offset, recebidos: dados.length, novos, repetidos, sem_id: semId, total_api: tot,
+                     primeiro_id: dados[0]?.id ?? null, ultimo_id: dados[dados.length - 1]?.id ?? null });
+      if (mapa.size > maxItens) throw new ErroAdvbox(500, 'itens_demais', `Mais de ${maxItens} itens em /posts: leitura interrompida por segurança.`);
+      if (dados.length === 0) break;
+      offset += dados.length;
+      if (offset >= tot || ++voltas > 200) break;
+    }
+  };
+  await passada(1);
+  let segunda = false;
+  if (mapa.size < total) {
+    // segunda passada só se couber no tempo da execução (cada leitura espera PAUSA_MS pelo limite de 30/min)
+    const leituras = Math.ceil(total / Math.max(maiorPagina, 1)) + 1;
+    if (Date.now() - inicioExecucao + leituras * (PAUSA_MS + 3000) < LIMITE_EXECUCAO_MS) { segunda = true; await passada(2); }
+  }
+  const unicos = mapa.size, diferenca = Math.max(total - unicos, 0);
+  const diag = { filtro: params, total_api: total, recebidos: paginas.reduce((s, p) => s + p.recebidos, 0), unicos,
+                 repetidos: paginas.reduce((s, p) => s + p.repetidos, 0), diferenca, tolerancia: tolerancia(total),
+                 segunda_passada: segunda, paginas };
+  if (diferenca > tolerancia(total)) {
+    throw new ErroAdvbox(502, 'leitura_incompleta', `/posts: lidos ${unicos} de ${total}. Nada foi gravado.`, diag);
+  }
+  return { itens: [...mapa.values()], total, diag };
+}
+
 async function rpc(token: string, nome: string, args: Record<string, unknown>) {
   const servico = SB_SERVICO !== '' && token === `Bearer ${SB_SERVICO}`;
   const r = await fetch(`${SB_URL}/rest/v1/rpc/${nome}`, {
@@ -133,15 +184,17 @@ async function tarefas(token: string, cfg: any, gravarBase: boolean) {
   //    A API recusa intervalo maior que 1 ano (erro real de 01/12/2026, 19:27): lê em janelas de até 365 dias.
   const fim = somaDias(hoje, 365);
   const porData = { itens: [] as any[], total: 0 };
+  const diagnostico: any[] = [];   // 18/12/2026: por janela, o que veio em cada página (fica no histórico de execuções)
   for (let ini = String(cfg.tarefas_desde), n = 0; ini <= fim; n++) {
     if (n > 20) throw new ErroAdvbox(500, 'janelas_demais', 'advbox_tarefas_desde muito antigo: mais de 20 anos de tarefas.');
     const ate = somaDias(ini, 364) < fim ? somaDias(ini, 364) : fim;
-    const j = await todas('/posts', { date_start: ini, date_end: ate }, 1000);
-    porData.itens.push(...j.itens); porData.total += j.total;
+    const j = await lerPosts({ date_start: ini, date_end: ate }, 1000);
+    porData.itens.push(...j.itens); porData.total += j.total; diagnostico.push(j.diag);
     ini = somaDias(ate, 1);
   }
   // 2) concluídas nos últimos N dias (inclusive as com data anterior ao corte)
-  const concl = await todas('/posts', { completed_start: somaDias(hoje, -Number(cfg.concluidas_dias || 90)), completed_end: hoje }, 1000);
+  const concl = await lerPosts({ completed_start: somaDias(hoje, -Number(cfg.concluidas_dias || 90)), completed_end: hoje }, 1000);
+  diagnostico.push(concl.diag);
   const mapa = new Map<string, any>();
   for (const p of [...porData.itens, ...concl.itens]) if (p && p.id != null) mapa.set(String(p.id), p);
   const posts = [...mapa.values()];
@@ -150,6 +203,14 @@ async function tarefas(token: string, cfg: any, gravarBase: boolean) {
   for (let i = 0; i < posts.length; i += 2000) await rpc(token, 'advbox_tarefas_gravar', { p_carimbo: carimbo, p_posts: posts.slice(i, i + 2000) });
   const retrato = await rpc(token, 'advbox_tarefas_fechar', { p_carimbo: carimbo });
   const r: Record<string, unknown> = { lidas: posts.length, por_data: porData.total, concluidas_recentes: concl.total, retrato };
+  // diferença dentro da tolerância: grava e avisa (antes descartava tudo)
+  const faltas = diagnostico.filter(d => d.diferenca > 0);
+  r.leitura = { total_api: diagnostico.reduce((s, d) => s + d.total_api, 0), recebidos: diagnostico.reduce((s, d) => s + d.recebidos, 0),
+                unicos: posts.length, repetidos: diagnostico.reduce((s, d) => s + d.repetidos, 0),
+                diferenca: faltas.reduce((s, d) => s + d.diferenca, 0), segunda_passada: diagnostico.some(d => d.segunda_passada) };
+  if (faltas.length) r.aviso = `O ADVBOX informou mais tarefas do que devolveu: faltaram ${faltas.reduce((s, d) => s + d.diferenca, 0)} `
+    + `(dentro da tolerância de ${faltas.map(d => d.tolerancia).join(' / ')}). As tarefas lidas foram gravadas.`;
+  r.diagnostico = diagnostico;
   if (gravarBase && cfg.tarefas_na_base) r.base = await fotografia(token, carimbo);
   r.segundos = Math.round((Date.now() - inicio.getTime()) / 1000);
   return r;
@@ -295,7 +356,10 @@ Deno.serve(async req => {
   } catch (e) {
     const err = e as ErroAdvbox;
     try { await rpc(token, 'advbox_registrar_execucao', { p_acao: acao || '?', p_origem: origem, p_ok: false,
-            p_resumo: { code: err.code, status: err.status }, p_erro: err.message }); } catch { /* sem registro */ }
+            p_resumo: { code: err.code, status: err.status,
+                        // 18/12/2026: leitura incompleta guarda o diagnóstico por página para conferir depois
+                        ...(err.code === 'leitura_incompleta' && (err.extra as any)?.paginas ? { diagnostico: err.extra } : {}) },
+            p_erro: err.message }); } catch { /* sem registro */ }
     const st = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
     return resp(st, { erro: err.message, code: err.code ?? 'erro' });
   }
