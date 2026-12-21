@@ -105,6 +105,11 @@ async function todas(caminho: string, params: Record<string, unknown>, limite: n
 // As outras leituras (publicações, processos, andamentos) continuam com todas(), sem mudança.
 export const TOLERANCIA_ABS = 40, TOLERANCIA_PCT = 0.02;
 export const tolerancia = (total: number) => Math.max(TOLERANCIA_ABS, Math.ceil(total * TOLERANCIA_PCT));
+// 21/12/2026: leitura real de 18/12 (concluídas 19/09–18/12): 5.020 de 5.152, e a segunda passada devolveu
+// exatamente as mesmas páginas (mesmos ids, 0 novas). A falta está no totalCount do ADVBOX, não na leitura.
+// Quando as duas passadas coincidem, aceita até TOLERANCIA_ESTAVEL_PCT (com aviso); acima disso, erro.
+export const TOLERANCIA_ESTAVEL_PCT = 0.05;
+export const toleranciaEstavel = (total: number) => Math.max(tolerancia(total), Math.ceil(total * TOLERANCIA_ESTAVEL_PCT));
 
 export async function lerPosts(params: Record<string, unknown>, limite = 1000, maxItens = 20000) {
   const mapa = new Map<string, any>();
@@ -140,10 +145,14 @@ export async function lerPosts(params: Record<string, unknown>, limite = 1000, m
     if (Date.now() - inicioExecucao + leituras * (PAUSA_MS + 3000) < LIMITE_EXECUCAO_MS) { segunda = true; await passada(2); }
   }
   const unicos = mapa.size, diferenca = Math.max(total - unicos, 0);
+  // estável = a segunda passada leu o mesmo tanto, sem nenhuma tarefa nova
+  const soma = (n: number, campo: string) => paginas.filter(p => p.passada === n).reduce((s, p) => s + p[campo], 0);
+  const estavel = segunda && soma(2, 'novos') === 0 && soma(2, 'recebidos') === soma(1, 'recebidos');
+  const permitido = estavel ? toleranciaEstavel(total) : tolerancia(total);
   const diag = { filtro: params, total_api: total, recebidos: paginas.reduce((s, p) => s + p.recebidos, 0), unicos,
-                 repetidos: paginas.reduce((s, p) => s + p.repetidos, 0), diferenca, tolerancia: tolerancia(total),
+                 repetidos: paginas.reduce((s, p) => s + p.repetidos, 0), diferenca, tolerancia: permitido, estavel,
                  segunda_passada: segunda, paginas };
-  if (diferenca > tolerancia(total)) {
+  if (diferenca > permitido) {
     throw new ErroAdvbox(502, 'leitura_incompleta', `/posts: lidos ${unicos} de ${total}. Nada foi gravado.`, diag);
   }
   return { itens: [...mapa.values()], total, diag };
@@ -209,7 +218,9 @@ async function tarefas(token: string, cfg: any, gravarBase: boolean) {
                 unicos: posts.length, repetidos: diagnostico.reduce((s, d) => s + d.repetidos, 0),
                 diferenca: faltas.reduce((s, d) => s + d.diferenca, 0), segunda_passada: diagnostico.some(d => d.segunda_passada) };
   if (faltas.length) r.aviso = `O ADVBOX informou mais tarefas do que devolveu: faltaram ${faltas.reduce((s, d) => s + d.diferenca, 0)} `
-    + `(dentro da tolerância de ${faltas.map(d => d.tolerancia).join(' / ')}). As tarefas lidas foram gravadas.`;
+    + `(dentro da tolerância de ${faltas.map(d => d.tolerancia).join(' / ')}). `
+    + (faltas.some(d => d.estavel) ? 'Uma segunda leitura devolveu exatamente as mesmas tarefas: a diferença está no total informado pelo ADVBOX. ' : '')
+    + 'As tarefas lidas foram gravadas.';
   r.diagnostico = diagnostico;
   if (gravarBase && cfg.tarefas_na_base) r.base = await fotografia(token, carimbo);
   r.segundos = Math.round((Date.now() - inicio.getTime()) / 1000);

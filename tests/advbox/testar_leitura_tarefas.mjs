@@ -72,6 +72,32 @@ cenario = (limit, offset, concl) => concl ? { data: ids(5000, 10), totalCount: 1
 x = await lerTarefas();
 check('D) completo: 770 gravadas (760 por data + 10 concluídas), sem aviso', '200|770|770|undefined', `${x.status}|${x.j.lidas}|${x.gravadas}|${x.j.aviso}`);
 
+// E) caso real de 18/12/2026 (concluídas 19/09–18/12): 5.020 de 5.152 e a segunda passada igual à primeira
+cenario = (limit, offset, concl) => {
+  if (!concl) return { data: offset === 0 ? ids(1, 760) : [], totalCount: 760 };
+  const todas = ids(100000, 5020); return { data: todas.slice(offset, offset + Math.min(limit, 1000)), totalCount: 5152 };
+};
+x = await lerTarefas();
+check('E) 5.020 de 5.152 com leitura estável (2,6%): grava 760 + 5.020', '200|5780|5780', `${x.status}|${x.j.lidas}|${x.gravadas}`);
+check('E) aviso diz que a segunda leitura foi igual', 'true|true', `${/faltaram 132/.test(x.j.aviso)}|${/exatamente as mesmas/.test(x.j.aviso)}`);
+check('E) diagnóstico marca a leitura como estável, tolerância 258 (5%)', 'true|258', `${x.j.diagnostico.at(-1).estavel}|${x.j.diagnostico.at(-1).tolerancia}`);
+
+// F) mesma diferença, mas a segunda passada traz tarefa nova (leitura instável): continua o erro
+let passadaF = 0;
+cenario = (limit, offset, concl) => {
+  if (!concl) return { data: offset === 0 ? ids(1, 760) : [], totalCount: 760 };
+  if (offset === 0) passadaF++;
+  const todas = passadaF === 1 ? ids(100000, 5000) : [...ids(100000, 4999), { id: 999999 }];
+  return { data: todas.slice(offset, offset + 1000), totalCount: 5152 };
+};
+x = await lerTarefas();
+check('F) leitura instável com 2,9% faltando: erro, nada gravado', '502|0', `${x.status}|${x.gravadas}`);
+
+// G) leitura estável, mas faltando mais de 5% (4.800 de 5.152): continua o erro
+cenario = (limit, offset, concl) => concl ? { data: ids(100000, 4800).slice(offset, offset + 1000), totalCount: 5152 } : { data: offset === 0 ? ids(1, 760) : [], totalCount: 760 };
+x = await lerTarefas();
+check('G) estável, mas 6,8% faltando: erro 502', '502|lidos 4800 de 5152', `${x.status}|${(x.j.erro.match(/lidos \d+ de \d+/) || [''])[0]}`);
+
 for (const [n, e, o, s] of res) console.log(`[${s}] ${n}` + (s === 'OK' ? '' : `\n    esperado: ${e}\n    obtido:   ${o}`));
 const falhas = res.filter(r => r[3] !== 'OK').length; console.log(`\n${res.length - falhas}/${res.length} verificações OK`);
 process.exit(falhas ? 1 : 0);
