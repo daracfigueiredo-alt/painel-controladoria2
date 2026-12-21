@@ -145,12 +145,13 @@ export async function lerPosts(params: Record<string, unknown>, limite = 1000, m
     if (Date.now() - inicioExecucao + leituras * (PAUSA_MS + 3000) < LIMITE_EXECUCAO_MS) { segunda = true; await passada(2); }
   }
   const unicos = mapa.size, diferenca = Math.max(total - unicos, 0);
-  // estável = a segunda passada leu o mesmo tanto, sem nenhuma tarefa nova
+  // estável = a segunda passada leu o mesmo tanto, sem nenhuma tarefa nova.
+  // repetidos = só os da 1ª passada (a 2ª é conferência e repete por natureza; teste real de 21/12/2026 mostrava 5.721 "repetidas")
   const soma = (n: number, campo: string) => paginas.filter(p => p.passada === n).reduce((s, p) => s + p[campo], 0);
   const estavel = segunda && soma(2, 'novos') === 0 && soma(2, 'recebidos') === soma(1, 'recebidos');
   const permitido = estavel ? toleranciaEstavel(total) : tolerancia(total);
   const diag = { filtro: params, total_api: total, recebidos: paginas.reduce((s, p) => s + p.recebidos, 0), unicos,
-                 repetidos: paginas.reduce((s, p) => s + p.repetidos, 0), diferenca, tolerancia: permitido, estavel,
+                 repetidos: soma(1, 'repetidos'), conferidas: soma(2, 'recebidos'), diferenca, tolerancia: permitido, estavel,
                  segunda_passada: segunda, paginas };
   if (diferenca > permitido) {
     throw new ErroAdvbox(502, 'leitura_incompleta', `/posts: lidos ${unicos} de ${total}. Nada foi gravado.`, diag);

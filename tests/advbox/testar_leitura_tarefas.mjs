@@ -79,6 +79,7 @@ cenario = (limit, offset, concl) => {
 };
 x = await lerTarefas();
 check('E) 5.020 de 5.152 com leitura estável (2,6%): grava 760 + 5.020', '200|5780|5780', `${x.status}|${x.j.lidas}|${x.gravadas}`);
+check('E) releitura de conferência não conta como repetida', '0', x.j.leitura.repetidos);
 check('E) aviso diz que a segunda leitura foi igual', 'true|true', `${/faltaram 132/.test(x.j.aviso)}|${/exatamente as mesmas/.test(x.j.aviso)}`);
 check('E) diagnóstico marca a leitura como estável, tolerância 258 (5%)', 'true|258', `${x.j.diagnostico.at(-1).estavel}|${x.j.diagnostico.at(-1).tolerancia}`);
 
