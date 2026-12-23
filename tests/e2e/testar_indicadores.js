@@ -26,6 +26,12 @@ process.on('exit', () => { if (srv) srv.kill(); });
   const erros = []; page.on('console', m => { if (m.type() === 'error') erros.push(m.text()); }); page.on('pageerror', e => erros.push(e.message));
   const falhasHttp = []; page.on('response', async r => { if (r.status() >= 400) falhasHttp.push(`${r.status()} ${r.url().replace(/^.*\/(rest|auth)\/v1\//, '')} ${(await r.text().catch(() => '')).slice(0, 120)}`); });
   const tela = n => page.screenshot({ path: path.join(SAIDA, n + '.png'), fullPage: true });
+  // 0078: a Visão geral abre os 4 relatórios do dia; os indicadores de antes ficam no fim, recolhidos
+  async function abrirAntes() {
+    await page.waitForSelector('.vg-antes summary');
+    await page.evaluate(() => { const d = document.querySelector('.vg-antes'); if (!d.open) d.querySelector('summary').click(); });
+    await page.waitForSelector('.vg-antes .kpis');
+  }
   async function entrar(email, senha) {
     await page.goto(BASE); await page.fill('#login-email', email); await page.fill('#login-senha', senha); await page.click('#btn-entrar');
     await page.waitForSelector('#tela-app:not([hidden])');
@@ -36,8 +42,8 @@ process.on('exit', () => { if (srv) srv.kill(); });
 
   // ------------------------------------------------ Visão geral
   await entrar('admin.teste@exemplo.invalid', 'senha-admin-teste');
-  await page.waitForSelector('.kpis');
-  const kpis = await page.$$eval('.kpi', ks => Object.fromEntries(ks.map(k => [k.querySelector('.kpi-rotulo').textContent, k.querySelector('.kpi-valor').textContent])));
+  await abrirAntes();
+  const kpis = await page.$$eval('.vg-antes .kpi', ks => Object.fromEntries(ks.map(k => [k.querySelector('.kpi-rotulo').textContent, k.querySelector('.kpi-valor').textContent])));
   const ROT = { pendentes: 'Tarefas pendentes', vencidas: 'Vencidas (PF da Tarefa)', pf_judicial_vencido_conferir: 'PF Judicial vencido — conferir', vencem_hoje: 'Vencem hoje',
     d4_criticas: 'Críticas em D-4', sem_inicio: 'Abertas sem início', concluidas: 'Concluídas', protocolos_realizados: 'Protocolos realizados',
     distribuicoes_realizadas: 'Distribuições realizadas', pedidos_reagendamento: 'Solicitações de reagendamento', reagendamentos_efetivados: 'Reagendamentos efetivados' };
@@ -48,7 +54,7 @@ process.on('exit', () => { if (srv) srv.kill(); });
     ['pendentes', 'vencidas', 'pf_judicial_vencido_conferir', 'vencem_hoje', 'd4_criticas', 'concluidas', 'pedidos_reagendamento', 'reagendamentos_efetivados'].map(k => kpis[ROT[k]]).join('|'));
   check('Aviso de atualização da base exibido', 'true', /Posição atual = /.test(await page.textContent('#conteudo')));
   // detalhamento = número do cartão
-  await page.click(`.kpi:has(.kpi-rotulo:text-is("${ROT.vencidas}"))`);
+  await page.click(`.vg-antes .kpi:has(.kpi-rotulo:text-is("${ROT.vencidas}"))`);
   await page.waitForSelector('dialog.detalhe[open] table');
   const nDet = await page.locator('dialog.detalhe tbody tr').count();
   check('Detalhamento do cartão "Vencidas" lista exatamente os registros do número', kpis[ROT.vencidas], nDet);
@@ -65,19 +71,19 @@ process.on('exit', () => { if (srv) srv.kill(); });
   check('Legenda do gráfico de 2 séries presente', 'Concluídas no período|Pendentes (posição atual)', await page.$$eval('.legenda .leg', ls => ls.map(l => l.textContent).join('|')));
   await tela('11_visao_geral');
   // filtro de período: 60 dias inclui a conclusão antiga
-  await page.selectOption('.filtros-barra select', '90');
+  await page.selectOption('.vg-antes .filtros-barra select', '90');
   await page.waitForFunction(() => /90|No período/.test(document.querySelector('#conteudo').textContent) && document.querySelector('.kpis'));
   await page.waitForTimeout(400);
-  const conc90 = await page.$eval(`.kpi:has(.kpi-rotulo:text-is("Concluídas")) .kpi-valor`, e => e.textContent);
+  const conc90 = await page.$eval(`.vg-antes .kpi:has(.kpi-rotulo:text-is("Concluídas")) .kpi-valor`, e => e.textContent);
   check('Filtro "Últimos 90 dias" inclui a conclusão de 40 dias atrás', '3', conc90);
-  await page.selectOption('.filtros-barra select', '30');
+  await page.selectOption('.vg-antes .filtros-barra select', '30');
   await page.waitForTimeout(400);
   // filtro por equipe
   const eq1 = psql("select id from equipes where nome='TESTE EQUIPE 1'");
-  await page.selectOption('.filtros-barra label:has(span:text-is("Equipe")) select', eq1);
+  await page.selectOption('.vg-antes .filtros-barra label:has(span:text-is("Equipe")) select', eq1);
   await page.waitForTimeout(500);
-  check('Filtro por equipe atualiza os cartões (pendentes da equipe 1 = 5)', '5', await page.$eval(`.kpi:has(.kpi-rotulo:text-is("${ROT.pendentes}")) .kpi-valor`, e => e.textContent));
-  await page.selectOption('.filtros-barra label:has(span:text-is("Equipe")) select', '');
+  check('Filtro por equipe atualiza os cartões (pendentes da equipe 1 = 5)', '5', await page.$eval(`.vg-antes .kpi:has(.kpi-rotulo:text-is("${ROT.pendentes}")) .kpi-valor`, e => e.textContent));
+  await page.selectOption('.vg-antes .filtros-barra label:has(span:text-is("Equipe")) select', '');
   await page.waitForTimeout(400);
 
   // ------------------------------------------------ Por colaborador
@@ -152,10 +158,10 @@ process.on('exit', () => { if (srv) srv.kill(); });
   await page.click('#btn-sair'); await page.waitForSelector('#tela-login:not([hidden])');
   await entrar('colab.teste@exemplo.invalid', 'senha-colab-teste');
   await page.goto(BASE + '#/visao-geral');   // 0038: o peticionador entra pela "Minha pauta"
-  await page.waitForSelector('.kpis');
-  check('Colaborador A vê os próprios números (pendentes = 5)', '5', await page.$eval(`.kpi:has(.kpi-rotulo:text-is("${ROT.pendentes}")) .kpi-valor`, e => e.textContent));
+  await abrirAntes();
+  check('Colaborador A vê os próprios números (pendentes = 5)', '5', await page.$eval(`.vg-antes .kpi:has(.kpi-rotulo:text-is("${ROT.pendentes}")) .kpi-valor`, e => e.textContent));
   check('Colaborador não vê filtros de equipe/colaborador', '0', await page.locator('.filtros-barra label:has(span:text-is("Colaborador"))').count());
-  await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await page.waitForSelector('.kpis:has(.kpi-rotulo:text-is("Vencidas (PF da Tarefa)"))');
+  await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await abrirAntes(); await page.waitForSelector('.kpis:has(.kpi-rotulo:text-is("Vencidas (PF da Tarefa)"))');
   check('Celular (390 px): sem rolagem horizontal na Visão geral', 'true', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await tela('16_celular_visao_geral');
   // a única resposta de erro esperada é a da nota curta (recusada pelo banco de propósito no teste)

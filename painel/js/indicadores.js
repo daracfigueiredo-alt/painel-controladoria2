@@ -24,8 +24,10 @@
   ];
   const CRITICOS = new Set(['pf_judicial_vencido_conferir', 'vencem_hoje', 'd4_criticas']);
 
-  async function visaoGeral(raiz, ctx) {
-    raiz.append(h('h1', {}, 'Visão geral'), h('p', { class: 'sutil' }, 'Clique em qualquer número para ver os registros que o compõem.'));
+  // 0078: a área "Visão geral" agora abre os 4 relatórios do dia (visao_geral.js); estes indicadores ficam lá, recolhidos (semTitulo)
+  async function visaoGeral(raiz, ctx, opcoes = {}) {
+    if (!opcoes.semTitulo) raiz.append(h('h1', {}, 'Visão geral'));
+    raiz.append(h('p', { class: 'sutil' }, 'Clique em qualquer número para ver os registros que o compõem.'));
     const filtros = h('div'), corpo = h('div');
     raiz.append(filtros, corpo);
     filtros.append(await C().barraFiltros(ctx, { rotuloPeriodo: 'Período (conclusões, protocolos, reagendamentos)' }, () => desenhar()));

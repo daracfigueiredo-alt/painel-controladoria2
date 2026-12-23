@@ -30,6 +30,7 @@ q(f"""insert into auth.users (id, email) values ('{ADMIN}','admin@exemplo.invali
 COLAB_PODE = {"ext_analise_fila", "ext_inicios_por_ids", "ext_registrar_evento", "ext_registrar_reedicao", "ext_status_tarefa",
               "is_admin", "meu_colaborador_id", "tratativa_da_tarefa", "tratativas_visiveis", "_auditoria_categoria",
               "ext_excecao_d4", "_excecao_d4_em",
+              "visao_geral_relatorio", "prazo_justificar",   # 0078: filtram pela visibilidade das tarefas (o peticionador só vê e justifica as suas)
               "ext_execucao", "ext_execucao_marcar", "ext_anexo_registrar", "solicitacoes_listar", "minha_pauta", "audiencias_painel",
               "solicitacao_reagendamento_pedir", "solicitacao_cancelar",
               "wf_listar", "ext_wf_decisoes", "ext_wf_pendencias",

@@ -20,7 +20,7 @@
   ];
   const AREAS = [
     { id: 'diretoria',     grupo: 'geral',  nome: 'Painel da diretoria',           etapa: 12, papeis: ['admin', 'diretoria'], abrir: c => window.Gestao.diretoria(c, contexto) },
-    { id: 'visao-geral',   grupo: 'geral',  nome: 'Visão geral',                   etapa: 4, abrir: c => window.Indicadores.visaoGeral(c, contexto) },
+    { id: 'visao-geral',   grupo: 'geral',  nome: 'Visão geral',                   etapa: 4, abrir: c => window.VisaoGeral.abrir(c, contexto) },   // 0078: os 4 relatórios do dia
     { id: 'colaboradores', grupo: 'geral',  nome: 'Indicadores por colaborador',   etapa: 4, abrir: c => window.Indicadores.porColaborador(c, contexto) },
     { id: 'prazos',        grupo: 'geral',  nome: 'Prazos em risco',               etapa: 4, abrir: c => window.Riscos.prazos(c, contexto) },
     { id: 'reagendamentos',grupo: 'geral',  nome: 'Reagendamentos',                etapa: 4, abrir: c => window.Riscos.reagendamentos(c, contexto) },
