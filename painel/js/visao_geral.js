@@ -88,9 +88,9 @@
   async function abrir(raiz, ctx) {
     raiz.classList.add('vg');
     raiz.append(h('h1', {}, 'Visão geral'),
-      h('p', { class: 'sutil' }, 'Relatórios do dia com as tarefas do Atlas e do ADVBOX, separados por equipe e por colaborador. Cada relatório pode ser impresso, salvo em PDF ou baixado como planilha.'));
-    let dia = hojeISO();
-    const inDia = h('input', { type: 'date', value: dia, max: hojeISO(), 'aria-label': 'Dia do relatório', onchange: e => { dia = e.target.value || hojeISO(); desenhar(); } });
+      h('p', { class: 'sutil' }, 'Relatórios do dia do sistema escolhido (Atlas Gestor ou ADVBOX; os dois nunca aparecem juntos), separados por equipe e por colaborador. Cada relatório pode ser impresso, salvo em PDF ou baixado como planilha.'));
+    let dia = C().estado.vgDia || hojeISO();   // guardado no estado comum: trocar o sistema redesenha a tela e mantém o dia
+    const inDia = h('input', { type: 'date', value: dia, max: hojeISO(), 'aria-label': 'Dia do relatório', onchange: e => { dia = e.target.value || hojeISO(); C().estado.vgDia = dia; desenhar(); } });
     const filtros = await C().barraFiltros(ctx, { periodo: false, extras: [
       h('label', { class: 'filtro' }, h('span', {}, 'Dia'), inDia),
       h('button', { type: 'button', class: 'btn btn-peq', onclick: () => imprimir(null) }, 'Imprimir relatório completo')] }, () => desenhar());
@@ -109,19 +109,20 @@
       if (n !== seq) return;
       corpo.textContent = '';
       if (error) { corpo.append(aviso('erro', 'Não foi possível montar os relatórios: ' + error.message)); return; }
-      const f = r.fontes, sufixo = dia;
-      cab.textContent = `Visão geral — dia ${data(r.dia)} — gerado em ${dataHora(r.gerado_em)}`;
+      const sis = C().sistemaAtual(), nomeSis = C().nomeSistema(sis);
+      const f = r.fontes, sufixo = (sis ? sis + '_' : '') + dia;
+      cab.textContent = `Visão geral — ${nomeSis} — dia ${data(r.dia)} — gerado em ${dataHora(r.gerado_em)}`;
       corpo.append(h('p', { class: 'sutil vg-fontes' },
-        `Atlas: ${num(f.atlas)} tarefas (atualizado em ${dataHora(f.atlas_atualizado_em)}). ADVBOX: ${num(f.advbox)} tarefas` +
-        (f.advbox_lido_em ? ` (última leitura pela API em ${dataHora(f.advbox_lido_em)}).` : '.') +
+        (sis === 'advbox' ? `ADVBOX: ${num(f.advbox)} tarefas` + (f.advbox_lido_em ? ` (última leitura pela API em ${dataHora(f.advbox_lido_em)}).` : '.')
+                          : `Atlas Gestor: ${num(f.atlas)} tarefas (atualizado em ${dataHora(f.atlas_atualizado_em)}).`) +
         (r.dia < r.hoje ? ' Dia passado: vale o retrato de agora; "em aberto" = sem conclusão até o fim daquele dia.' : '')));
-      if (!f.atlas && !f.advbox) corpo.append(aviso('info', 'Nenhuma tarefa do Atlas ou do ADVBOX disponível para você com estes filtros.'));
+      if (!f.atlas && !f.advbox) corpo.append(aviso('info', `Nenhuma tarefa do ${nomeSis} disponível para você com estes filtros.`));
 
       // 1. Produtividade diária
       const prod = r.produtividade;
       corpo.append(secao('produtividade', '1. Produtividade diária', `Tarefas concluídas em ${data(r.dia)} (pela data de conclusão no Atlas ou no ADVBOX).`,
-        [kpi('Concluídas no dia', prod.length), kpi('No Atlas', prod.filter(x => x.origem === 'Atlas').length), kpi('No ADVBOX', prod.filter(x => x.origem === 'ADVBOX').length)],
-        [resumos(prod, [['Atlas', x => x.origem === 'Atlas'], ['ADVBOX', x => x.origem === 'ADVBOX']]),
+        [kpi('Concluídas no dia', prod.length)],
+        [resumos(prod, []),
          detalhes(prod, [colTarefa, colProc, colOrigem, { titulo: 'Concluída às', valor: x => hora(x.concluida_em), num: true }], 'Nenhuma tarefa concluída neste dia.')],
         () => baixarCsv(`produtividade_${sufixo}.csv`, [[...CSV_CAB, 'Concluída em'], ...prod.map(x => [...csvBase(x), dataHora(x.concluida_em)])])));
 
@@ -203,8 +204,9 @@
           ...pd.map(x => [...csvBase(x), data(x.prazo_fatal), SIT[x.situacao][0], x.concluida_em ? dataHora(x.concluida_em) : '',
             x.justificativa ? x.justificativa.texto : (x.situacao === 'cumprido' ? '' : 'Sem justificativa'), x.justificativa ? x.justificativa.origem : '',
             x.justificativa ? x.justificativa.por || '' : '', x.justificativa ? dataHora(x.justificativa.em) : ''])])));
-      corpo.append(h('p', { class: 'sutil nota-rodape' }, 'Prazo fatal = PF Judicial (no Atlas, o prazo fatal dele; no ADVBOX, a anotação "PF:" das Observações) ou, sem ele, o prazo fatal da tarefa. ' +
-        'Responsável = o principal da tarefa no Atlas ou o primeiro no ADVBOX. Quantidade de tarefas não mede a qualidade do trabalho.'));
+      corpo.append(h('p', { class: 'sutil nota-rodape' }, (sis === 'advbox'
+        ? 'Prazo fatal = a anotação "PF:" das Observações da tarefa no ADVBOX ou, sem ela, o prazo fatal da tarefa. Responsável = o primeiro da tarefa no ADVBOX. '
+        : 'Prazo fatal = o prazo fatal do Atlas (PF Judicial). Responsável = o principal da tarefa no Atlas. ') + 'Quantidade de tarefas não mede a qualidade do trabalho.'));
     }
     desenhar();
   }

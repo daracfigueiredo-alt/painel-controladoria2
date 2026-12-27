@@ -8,15 +8,16 @@ DB = "ctrl_visao_geral"; res = []
 ADMIN = "00000000-0000-0000-0000-00000000000a"; COLAB = "00000000-0000-0000-0000-00000000000c"; DIR = "00000000-0000-0000-0000-0000000000d9"
 SERVICO = "set request.jwt.claims = '{\"role\":\"service_role\"}';\n"
 
-def run(sql, uid=None, servico=False):
-    pre = (f"set role authenticated; set request.jwt.claim.sub = '{uid}';\n" if uid else "") + (SERVICO if servico else "")
+def run(sql, uid=None, servico=False, sistema=None):
+    pre = (f"set role authenticated; set request.jwt.claim.sub = '{uid}';\n" if uid else "") + (SERVICO if servico else "") + \
+          (f"set request.headers = '{{\"x-sistema\":\"{sistema}\"}}';\n" if sistema else "")
     p = subprocess.run(PSQL + ["-d", DB], input=pre + sql, capture_output=True, text=True)
     return p.returncode, p.stdout.strip(), p.stderr.strip()
-def q(sql, uid=None, servico=False):
-    c, o, e = run(sql, uid, servico)
+def q(sql, uid=None, servico=False, sistema=None):
+    c, o, e = run(sql, uid, servico, sistema)
     if c: raise RuntimeError(sql[:300] + "\n" + e)
     return o.split("\n")[-1] if o else o
-J = lambda sql, uid=None, servico=True: json.loads(q(sql, uid, servico))
+J = lambda sql, uid=None, servico=True, sistema=None: json.loads(q(sql, uid, servico, sistema))
 def check(n, e, o): res.append((n, str(e), str(o), "OK" if str(e) == str(o) else "FALHA"))
 def recusa(n, sql, uid, trecho):
     c, o, e = run(sql, uid); check(n, f"recusado ({trecho})", f"recusado ({trecho})" if c and trecho in e else f"aceito/outro: {(o or e)[:200]}")
@@ -25,8 +26,9 @@ def recusa(n, sql, uid, trecho):
 p = subprocess.run([sys.executable, os.path.join(HERE, "test_visao_geral.py")], env={**os.environ, "MANTER": "1"}, capture_output=True, text=True)
 check("Banco da Visão geral montado (test_visao_geral.py)", "0", p.returncode)
 if p.returncode: print(p.stdout[-2000:], p.stderr[-2000:]); raise SystemExit(1)
-check("0079 aplica de novo sem erro (idempotente)", "0",
-      subprocess.run(PSQL + ["-d", DB, "-f", os.path.join(MIGDIR, "0079_relatorio_diretoria_email.sql")], capture_output=True).returncode)
+check("0079 e 0080 aplicam de novo, em ordem, sem erro (idempotentes)", "0 0", " ".join(str(
+      subprocess.run(PSQL + ["-d", DB, "-f", os.path.join(MIGDIR, m)], capture_output=True).returncode)
+      for m in ("0079_relatorio_diretoria_email.sql", "0080_sistema_atlas_advbox_separados.sql")))
 # tira as 20.000 tarefas do teste de desempenho para conferir o conteúdo
 q("delete from advbox_tarefas_cache where advbox_id ~ '^1[0-9]{5}$'")
 
@@ -40,10 +42,14 @@ check("Modo começa em um e-mail único (provisório); ligado; 50 tarefas por li
       "('\"unico\"', 'f')|true|50|true", f"{par['relatorio_diretoria_modo']}|{par['relatorio_diretoria_ativo'][0]}|{par['relatorio_diretoria_max_linhas'][0]}|{par['relatorio_diretoria_pular_feriados'][0]}")
 
 d = J("select relatorio_diretoria_dados('2026-12-16')")
-v = J("select visao_geral_relatorio('2026-12-16')")
+va = J("select visao_geral_relatorio('2026-12-16')", sistema="atlas"); vb = J("select visao_geral_relatorio('2026-12-16')", sistema="advbox")
 check("Quarta 16/12: dia de rascunho, para a diretoria, modo único", "True|None|3|unico|50", f"{d['rascunhar']}|{d['motivo']}|{len(d['para'])}|{d['modo']}|{d['max_linhas']}")
 sem = lambda r: {k: x for k, x in r.items() if k != "gerado_em"}
-check("Dados do e-mail = os mesmos da Visão geral (visao_geral_relatorio)", "True", sem(d["relatorio"]) == sem(v))
+check("0080: um relatório por sistema, Atlas e ADVBOX separados", "['Atlas Gestor', 'ADVBOX']|7 0|0 4",
+      f"{[x['sistema'] for x in d['relatorios']]}|{d['relatorios'][0]['relatorio']['fontes']['atlas']} {d['relatorios'][0]['relatorio']['fontes']['advbox']}|"
+      f"{d['relatorios'][1]['relatorio']['fontes']['atlas']} {d['relatorios'][1]['relatorio']['fontes']['advbox']}")
+check("Dados de cada sistema = os da Visão geral com o mesmo sistema escolhido", "True True",
+      f"{sem(d['relatorios'][0]['relatorio']) == sem(va)} {sem(d['relatorios'][1]['relatorio']) == sem(vb)}")
 check("Sábado: sem rascunho", "False|Sábado ou domingo: sem rascunho.", "{rascunhar}|{motivo}".format(**J("select relatorio_diretoria_dados('2026-12-19')")))
 check("Natal (feriado nacional, sexta): sem rascunho", "False|Feriado nacional: sem rascunho.", "{rascunhar}|{motivo}".format(**J("select relatorio_diretoria_dados('2026-12-25')")))
 check("Recesso forense (21/12, segunda) NÃO impede o rascunho", "True", J("select relatorio_diretoria_dados('2026-12-21')")["rascunhar"])

@@ -31,12 +31,12 @@ const servidor = http.createServer((req, resp) => {
   req.on('end', () => {
     const url = new URL(req.url, 'http://x');
     if (req.method === 'POST') {
-      const { uid, nome, args } = JSON.parse(corpo || '{}');
+      const { uid, nome, args, sistema } = JSON.parse(corpo || '{}');
       if (!/^[a-z_]+$/.test(nome || '') || !/^[0-9a-f-]{36}$/.test(uid || '')) { resp.writeHead(400); return resp.end(); }
       let out;
       try {
         const sql = nome === '__perfil' ? `select coalesce((select row_to_json(p)::text from (select papel, colaborador_id from perfis where user_id='${uid}') p),'null')`
-          : `set role authenticated; set request.jwt.claim.sub = '${uid}'; select coalesce(to_json(${nome}(${Object.entries(args || {}).map(([k, v]) => `${k} => ${valorSql(k, v)}`).join(', ')}))::text,'null')`;
+          : `set role authenticated; set request.jwt.claim.sub = '${uid}'; ${/^(atlas|advbox)$/.test(sistema || '') ? `set request.headers = '{"x-sistema":"${sistema}"}';` : ''} select coalesce(to_json(${nome}(${Object.entries(args || {}).map(([k, v]) => `${k} => ${valorSql(k, v)}`).join(', ')}))::text,'null')`;
         let txt;
         try { txt = psql(sql); }
         catch (e) {   // função que devolve linhas (returns table): como o PostgREST, vira uma lista
@@ -54,7 +54,8 @@ const servidor = http.createServer((req, resp) => {
 });
 const FALSO_SUPABASE = `window.supabase = { createClient: () => {
   const uid = new URLSearchParams(location.search).get('uid');
-  const post = (nome, args) => fetch('/rpc', { method: 'POST', body: JSON.stringify({ uid, nome, args }) }).then(r => r.json());
+  // como o fetch do app.js (0080): o sistema escolhido vai junto (no Supabase real, no cabeçalho x-sistema)
+  const post = (nome, args) => fetch('/rpc', { method: 'POST', body: JSON.stringify({ uid, nome, args, sistema: window.Comum && window.Comum.sistemaAtual() }) }).then(r => r.json());
   const consulta = { select() { return this; }, eq() { return this; }, order() { return this; }, maybeSingle: () => post('__perfil', {}),
                      then(ok) { return Promise.resolve({ data: [], error: null }).then(ok); } };
   return { auth: { getSession: async () => ({ data: { session: { user: { id: uid, email: 'teste@x.invalid' } } } }), signOut: async () => ({}), signInWithPassword: async () => ({}) },
@@ -81,34 +82,53 @@ const FALSO_SUPABASE = `window.supabase = { createClient: () => {
   }
   const kpi = async (pag, secao, rotulo) => (await pag.locator(`#vg-${secao} .kpi`, { hasText: rotulo }).first().locator('.kpi-valor').innerText()).trim();
 
-  // ---- controladoria
+  // ---- controladoria: abre no Atlas Gestor (0080: Atlas e ADVBOX nunca juntos)
   let p = await abrir(ADMIN);
   check('Os 4 relatórios na Visão geral', '1. Produtividade diária|2. Prazos em aberto|3. Prazos fatais do dia seguinte|4. Cumprimento dos prazos fatais do dia',
     (await p.locator('.vg-secao h2').allInnerTexts()).join('|'));
-  check('Fontes: Atlas e ADVBOX', true, /Atlas: 7 tarefas.*ADVBOX: 4 tarefas/.test(await p.locator('.vg-fontes').innerText()));
-  check('1. Concluídas no dia', '3', await kpi(p, 'produtividade', 'Concluídas no dia'));
+  check('Campo Sistema: Atlas Gestor e ADVBOX, sem "todos"; começa no Atlas', 'Atlas Gestor|ADVBOX|atlas',
+    (await p.getByLabel('Sistema').locator('option').allInnerTexts()).join('|') + '|' + await p.getByLabel('Sistema').inputValue());
+  check('Atlas: fontes só do Atlas', true, /^Atlas Gestor: 7 tarefas/.test(await p.locator('.vg-fontes').innerText()) && !/ADVBOX/.test(await p.locator('.vg-fontes').innerText()));
+  check('Atlas: 1. Concluídas no dia', '2', await kpi(p, 'produtividade', 'Concluídas no dia'));
   const porCol = await p.locator('#vg-produtividade .vg-resumos > div').nth(1).locator('tbody tr').allInnerTexts();
-  check('1. Por colaborador, com a equipe', 'Celeste|ANA ADVOGADA|1|0|1 # Gold|BRUNO ADVOGADO|1|0|1 # Gold|CAIO ADVBOX|0|1|1',
+  check('Atlas: 1. Por colaborador, com a equipe', 'Celeste|ANA ADVOGADA|1 # Gold|BRUNO ADVOGADO|1',
     porCol.map(t => t.split('\t').map(s => s.trim()).join('|')).join(' # '));
-  check('2. Prazos em aberto (total e vencidos)', '8|1', `${await kpi(p, 'em-aberto', 'Em aberto')}|${await kpi(p, 'em-aberto', 'Vencidos')}`);
+  check('Atlas: 2. Prazos em aberto (total e vencidos)', '5|1', `${await kpi(p, 'em-aberto', 'Em aberto')}|${await kpi(p, 'em-aberto', 'Vencidos')}`);
   const antes = await p.locator('#vg-em-aberto .vg-detalhe summary').innerText();
-  await p.locator('#vg-em-aberto select').selectOption('todos');
-  check('2. Lista: vencidos e do dia (4) e, ao pedir, todos (8)', 'Ver cada tarefa, por equipe e colaborador (4)|Ver cada tarefa, por equipe e colaborador (8)',
+  await p.locator('#vg-em-aberto .vg-mostrar select').selectOption('todos');
+  check('Atlas: 2. Lista: vencidos e do dia (3) e, ao pedir, todos (5)', 'Ver cada tarefa, por equipe e colaborador (3)|Ver cada tarefa, por equipe e colaborador (5)',
     `${antes}|${await p.locator('#vg-em-aberto .vg-detalhe summary').innerText()}`);
-  check('3. Prazos fatais do dia seguinte (17/12)', '3', await kpi(p, 'dia-seguinte', 'Prazos fatais'));
+  check('Atlas: 3. Prazos fatais do dia seguinte (17/12)', '1', await kpi(p, 'dia-seguinte', 'Prazos fatais'));
   await p.locator('#vg-dia-seguinte .vg-detalhe summary').click();
-  check('3. Responsável de cada prazo do dia seguinte', 'BRUNO ADVOGADO — 1|CAIO ADVBOX — 2',
-    (await p.locator('#vg-dia-seguinte .vg-colab h5').allInnerTexts()).join('|'));
-  check('4. Cumpridos, com atraso, em aberto', '2|1|2',
+  check('Atlas: 3. Responsável do prazo do dia seguinte', 'BRUNO ADVOGADO — 1', (await p.locator('#vg-dia-seguinte .vg-colab h5').allInnerTexts()).join('|'));
+  check('Atlas: 4. Cumpridos, com atraso, em aberto', '1|1|1',
     `${await kpi(p, 'cumprimento', 'Cumpridos')}|${await kpi(p, 'cumprimento', 'Cumpridos com atraso')}|${await kpi(p, 'cumprimento', 'Em aberto')}`);
   const naoCumpridos = await p.locator('#vg-cumprimento .vg-nao-cumpridos tbody tr').allInnerTexts();
-  check('4. Não cumpridos destacados, com justificativa e responsável', 3, naoCumpridos.length);
-  check('4. Justificativa do pedido de reagendamento aparece', true, naoCumpridos.some(t => /Audiência no mesmo dia/.test(t)));
+  check('Atlas: 4. Não cumpridos destacados, com justificativa e responsável', 2, naoCumpridos.length);
+  check('Atlas: 4. Justificativa do pedido de reagendamento aparece', true, naoCumpridos.some(t => /Audiência no mesmo dia/.test(t)));
+  const NOMES_ADVBOX = /Protocolo B1|Contrarrazões B2|Apelação B3|Agravo B4|CAIO ADVBOX/;
+  check('Atlas: nenhuma tarefa nem pessoa do ADVBOX na tela', false, NOMES_ADVBOX.test(await p.locator('#conteudo').innerText()));
 
-  // CSV do relatório 4
+  // CSV do relatório 4 (Atlas)
   const [dl] = await Promise.all([p.waitForEvent('download'), p.locator('#vg-cumprimento').getByRole('button', { name: 'Baixar planilha (CSV)' }).click()]);
   const csv = fs.readFileSync(await dl.path(), 'utf8');
-  check('CSV do cumprimento: nome, cabeçalho e linhas', 'cumprimento_prazos_fatais_2026-12-16.csv|true|true', `${dl.suggestedFilename()}|${csv.startsWith('\ufeffEquipe;Colaborador;Sistema;Tarefa')}|${/Recurso A2.*Em aberto/.test(csv)}`);
+  check('CSV do cumprimento (Atlas): nome com o sistema, cabeçalho, só Atlas', 'cumprimento_prazos_fatais_atlas_2026-12-16.csv|true|true|false',
+    `${dl.suggestedFilename()}|${csv.startsWith('\ufeffEquipe;Colaborador;Sistema;Tarefa')}|${/Recurso A2.*Em aberto/.test(csv)}|${/ADVBOX/.test(csv)}`);
+
+  // troca para o ADVBOX: a tela é redesenhada, mantém o dia e não mostra nada do Atlas
+  await p.getByLabel('Sistema').selectOption('advbox');
+  await p.locator('.vg-fontes', { hasText: 'ADVBOX: 4 tarefas' }).waitFor();
+  check('ADVBOX: mantém o dia escolhido', '2026-12-16', await p.getByLabel('Dia do relatório').inputValue());
+  check('ADVBOX: concluídas, em aberto, dia seguinte e cumprimento (cumpridos|em aberto)', '1|3|2|1|1',
+    [await kpi(p, 'produtividade', 'Concluídas no dia'), await kpi(p, 'em-aberto', 'Em aberto'), await kpi(p, 'dia-seguinte', 'Prazos fatais'),
+     await kpi(p, 'cumprimento', 'Cumpridos'), await kpi(p, 'cumprimento', 'Em aberto')].join('|'));
+  const textoAdv = await p.locator('#conteudo').innerText();
+  check('ADVBOX: nenhuma tarefa do Atlas na tela (A1 a A7)', false, /Contestação A1|Recurso A2|Manifestação A3|Embargos A4|Impugnação A5|Petição simples A6|Réplica A7/.test(textoAdv));
+  check('ADVBOX: tarefas do ADVBOX aparecem', true, /Apelação B3/.test(textoAdv));
+  check('A escolha fica guardada para as outras telas', 'advbox', await p.evaluate(() => localStorage.getItem('ctrl-sistema')));
+  await p.getByLabel('Sistema').selectOption('atlas');
+  await p.locator('.vg-fontes', { hasText: 'Atlas Gestor: 7 tarefas' }).waitFor();
+
   // impressão de um relatório só
   await p.evaluate(() => { document.body.classList.add('imprimindo-vg'); document.querySelector('#vg-produtividade').classList.add('vg-impresso'); });
   await p.emulateMedia({ media: 'print' });
@@ -125,7 +145,7 @@ const FALSO_SUPABASE = `window.supabase = { createClient: () => {
 
   // ---- peticionador: só as próprias, registra a justificativa do próprio prazo
   p = await abrir(COLAB, { escala: 2 });
-  check('Peticionador: só ANA nas listas', 'ANA ADVOGADA', [...new Set((await p.locator('.vg-colab h5').allTextContents()).map(t => t.split(' — ')[0]))].join('|'));
+  check('Peticionador (Atlas): só ANA nas listas', 'ANA ADVOGADA', [...new Set((await p.locator('.vg-colab h5').allTextContents()).map(t => t.split(' — ')[0]))].join('|'));
   const linhaA2 = p.locator('#vg-cumprimento .vg-nao-cumpridos tr', { hasText: 'Recurso A2' });
   await linhaA2.getByRole('button', { name: 'Nova justificativa' }).click();
   await linhaA2.getByLabel('Justificativa do prazo em aberto').fill('Cliente pediu para aguardar o acordo');
@@ -138,7 +158,7 @@ const FALSO_SUPABASE = `window.supabase = { createClient: () => {
 
   // ---- líder (Gold) e celular
   p = await abrir(LIDER, { largura: 390 });
-  check('Líder: só a equipe Gold', 'Gold', [...new Set((await p.locator('.vg-equipe > h4').allTextContents()).map(t => t.split(' — ')[0]))].join('|'));
+  check('Líder (Atlas): só a equipe Gold', 'Gold', [...new Set((await p.locator('.vg-equipe > h4').allTextContents()).map(t => t.split(' — ')[0]))].join('|'));
   check('Celular (390 px): sem rolagem horizontal da página', true, await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await p.close();
 

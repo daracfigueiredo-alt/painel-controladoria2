@@ -39,6 +39,27 @@
   const hojeISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
   const somaDias = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const estado = { preset: '30', inicio: somaDias(hojeISO(), -29), fim: hojeISO(), equipe: '', colaborador: '' };
+
+  // ---------------------------------------------------------------- sistema (0080): Atlas e ADVBOX nunca na mesma tela
+  // A escolha vai ao banco no cabeçalho x-sistema (app.js). Modo da área: 'escolha' (campo "Sistema" na barra),
+  // 'atlas' (grupo Atlas Gestor e Painel da diretoria) ou nenhum (telas que não misturam os dois: sem cabeçalho).
+  const SISTEMAS = [['atlas', 'Atlas Gestor'], ['advbox', 'ADVBOX']];
+  const lerSistema = () => { try { const v = localStorage.getItem('ctrl-sistema'); return v === 'advbox' ? 'advbox' : 'atlas'; } catch (e) { return 'atlas'; } };
+  estado.sistema = lerSistema();
+  let modoSistema = null, aoTrocarSistema = null, cabecalhoRecusado = false;
+  const definirSistemaArea = (modo, aoTrocar) => { modoSistema = modo || null; aoTrocarSistema = aoTrocar || null; };
+  const sistemaAtual = () => modoSistema === 'escolha' ? estado.sistema : modoSistema === 'atlas' ? 'atlas' : null;
+  const nomeSistema = v => (SISTEMAS.find(x => x[0] === v) || [null, ''])[1];
+  const marcarCabecalhoRecusado = () => { cabecalhoRecusado = true; };
+  function campoSistema() {
+    const sel = h('select', { 'aria-label': 'Sistema', class: 'filtro-sistema', onchange: e => {
+      estado.sistema = e.target.value === 'advbox' ? 'advbox' : 'atlas';
+      try { localStorage.setItem('ctrl-sistema', estado.sistema); } catch (x) { /* sem armazenamento */ }
+      if (aoTrocarSistema) aoTrocarSistema();
+    } }, SISTEMAS.map(([v, t]) => h('option', { value: v, selected: v === estado.sistema }, t)));
+    return h('label', { class: 'filtro filtro-sistema-rotulo' }, h('span', {}, 'Sistema'), sel,
+      cabecalhoRecusado ? h('span', { class: 'texto-alerta', role: 'alert' }, ' O filtro de sistema não pôde ser aplicado; os dados podem estar misturados.') : null);
+  }
   let listas = null;
   async function carregarListas(sb) {
     if (listas) return listas;
@@ -59,6 +80,7 @@
     const l = await carregarListas(ctx.sb);
     const barra = h('form', { class: 'filtros-barra', onsubmit: e => e.preventDefault(), 'aria-label': 'Filtros' });
     const mudar = () => aoMudar();
+    if (modoSistema === 'escolha' && opcoes.sistema !== false) barra.append(campoSistema());   // 0080: primeiro campo da barra
     if (opcoes.periodo !== false) {
       const sel = h('select', { 'aria-label': 'Período', onchange: e => { aplicarPreset(e.target.value); ini.value = estado.inicio; fim.value = estado.fim; mudar(); } },
         [['hoje', 'Hoje'], ['7', 'Últimos 7 dias'], ['30', 'Últimos 30 dias'], ['mes', 'Mês atual'], ['90', 'Últimos 90 dias'], ['livre', 'Personalizado']]
@@ -209,5 +231,5 @@
     return wrap;
   }
 
-  window.Comum = { ROTULOS, rot, barraFiltros, params, estado, avisoBase, abrirDetalhe, detalharIndicador, comTabela, graficoPorDia, graficoPorColaborador, filtroId };
+  window.Comum = { ROTULOS, rot, barraFiltros, params, estado, SISTEMAS, sistemaAtual, nomeSistema, definirSistemaArea, marcarCabecalhoRecusado, avisoBase, abrirDetalhe, detalharIndicador, comTabela, graficoPorDia, graficoPorColaborador, filtroId };
 })();

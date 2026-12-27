@@ -103,10 +103,10 @@
     return h;
   }
   const textoResumo = (itens, contas) => resumos(itens, contas).colaboradores
-    .map(l => `  ${l.equipe} / ${l.colaborador}: ${contas.map(([t], i) => `${t} ${l.v[i]}`).join(', ')} (total ${l.total})`).join('\n') || '  Nada neste dia.';
+    .map(l => `  ${l.equipe} / ${l.colaborador}: ` + (contas.length ? `${contas.map(([t], i) => `${t} ${l.v[i]}`).join(', ')} (total ${l.total})` : `${l.total}`)).join('\n') || '  Nada neste dia.';
 
   // ------------------------------------------------------------ os 4 relatórios
-  function relatorios(r, max) {
+  function relatorios(r, max, sufixo) {
     const dia = r.dia, prod = r.produtividade || [], ab = r.em_aberto || [], seg = r.pf_seguinte || [], pd = r.pf_do_dia || [];
     const rotSeg = r.seguinte.de === r.seguinte.ate ? data(r.seguinte.de) : `${data(r.seguinte.de)} a ${data(r.seguinte.ate)}`;
     const colT = { titulo: 'Tarefa', html: tarefaHtml }, colP = { titulo: 'Processo / partes', html: procHtml }, colS = { titulo: 'Sistema', valor: x => x.origem };
@@ -114,16 +114,16 @@
     const just = x => x.justificativa ? `${x.justificativa.texto} (${x.justificativa.origem}${x.justificativa.por ? ', ' + x.justificativa.por : ''}, ${dataHora(x.justificativa.em)})` : '';
     const lista = [];
 
-    { const contas = [['Atlas', x => x.origem === 'Atlas'], ['ADVBOX', x => x.origem === 'ADVBOX']];
-      const nome = `produtividade_${dia}.csv`;
+    { const contas = sufixo && /^(atlas|advbox)_/.test(sufixo) ? [] : [['Atlas', x => x.origem === 'Atlas'], ['ADVBOX', x => x.origem === 'ADVBOX']];   // 0080: um sistema por e-mail
+      const nome = `produtividade_${sufixo}.csv`;
       lista.push({ chave: 'produtividade', titulo: '1. Produtividade diária', desc: `Tarefas concluídas em ${data(dia)} (pela data de conclusão no Atlas ou no ADVBOX).`,
-        kpis: [['Concluídas no dia', prod.length], ['No Atlas', prod.filter(contas[0][1]).length], ['No ADVBOX', prod.filter(contas[1][1]).length]],
+        kpis: [['Concluídas no dia', prod.length], ...contas.map(([t, f]) => ['No ' + t, prod.filter(f).length])],
         corpo: resumosHtml(prod, contas) + detalhesHtml('Tarefas concluídas', prod, [colT, colP, colS, { titulo: 'Concluída às', valor: x => hora(x.concluida_em), num: true }], max, nome, 'Nenhuma tarefa concluída neste dia.'),
         texto: `Concluídas no dia: ${prod.length}\n` + textoResumo(prod, contas),
         anexo: { nome, conteudo: csv([[...CSV_CAB, 'Concluída em'], ...prod.map(x => [...csvBase(x), dataHora(x.concluida_em)])]) } }); }
 
     { const contas = [['Vencidos', x => x.situacao === 'vencido'], ['Vencem no dia', x => x.situacao === 'no_dia'], ['A vencer', x => x.situacao === 'a_vencer']];
-      const nome = `prazos_em_aberto_${dia}.csv`, urg = ab.filter(x => x.situacao !== 'a_vencer');
+      const nome = `prazos_em_aberto_${sufixo}.csv`, urg = ab.filter(x => x.situacao !== 'a_vencer');
       lista.push({ chave: 'em_aberto', titulo: '2. Prazos em aberto', desc: `Prazos fatais sem conclusão ao fim de ${data(dia)}, com responsável e data.`,
         kpis: [['Em aberto', ab.length], ['Vencidos', ab.filter(contas[0][1]).length, true], ['Vencem no dia', ab.filter(contas[1][1]).length, true], ['A vencer', ab.filter(contas[2][1]).length]],
         corpo: resumosHtml(ab, contas) + detalhesHtml('Vencidos e que vencem no dia', urg, [colT, colP, colS, colPF, colSit], max, nome, 'Nenhum prazo vencido ou vencendo no dia.') +
@@ -132,7 +132,7 @@
         anexo: { nome, conteudo: csv([[...CSV_CAB, 'Prazo fatal', 'Tipo do prazo', 'Situação'], ...ab.map(x => [...csvBase(x), data(x.prazo_fatal), x.prazo_origem, SIT[x.situacao]])]) } }); }
 
     { const contas = [['Pendentes', x => x.situacao === 'pendente'], ['Já concluídos', x => x.situacao === 'concluido']];
-      const nome = `prazos_fatais_dia_seguinte_${dia}.csv`, pend = seg.filter(contas[0][1]);
+      const nome = `prazos_fatais_dia_seguinte_${sufixo}.csv`, pend = seg.filter(contas[0][1]);
       lista.push({ chave: 'pf_seguinte', titulo: '3. Prazos fatais do dia seguinte', desc: `Todos os prazos fatais de ${rotSeg}` +
           (r.seguinte.de !== r.seguinte.ate ? ' (de sexta, inclui o fim de semana e a segunda-feira).' : '.') + ' Com os responsáveis.',
         kpis: [['Prazos fatais', seg.length], ['Pendentes', pend.length, true], ['Já concluídos', seg.length - pend.length]],
@@ -142,7 +142,7 @@
 
     { const contas = [['Cumpridos', x => x.situacao === 'cumprido'], ['Com atraso', x => x.situacao === 'cumprido_atraso'], ['Em aberto', x => x.situacao === 'em_aberto'],
                       ['Sem justificativa', x => x.situacao !== 'cumprido' && !x.justificativa]];
-      const nome = `cumprimento_prazos_fatais_${dia}.csv`, nao = pd.filter(x => x.situacao !== 'cumprido');
+      const nome = `cumprimento_prazos_fatais_${sufixo}.csv`, nao = pd.filter(x => x.situacao !== 'cumprido');
       const semJust = nao.filter(x => !x.justificativa).length;
       lista.push({ chave: 'cumprimento', titulo: '4. Cumprimento dos prazos fatais do dia', desc: `Prazos fatais de ${data(dia)}: cumpridos, cumpridos com atraso e em aberto. Os não cumpridos aparecem destacados, com a justificativa e o responsável.`,
         kpis: [['Prazos fatais do dia', pd.length], ['Cumpridos', pd.filter(contas[0][1]).length], ['Cumpridos com atraso', pd.filter(contas[1][1]).length, true],
@@ -160,35 +160,49 @@
     return lista;
   }
 
-  function envolver(titulo, r, miolo) {
+  // 0080: cada e-mail traz um sistema só (Atlas Gestor ou ADVBOX); sem sistema = formato da 0079
+  const SLUG = { 'Atlas Gestor': 'atlas', 'ADVBOX': 'advbox' };
+  function envolver(titulo, r, miolo, sistema) {
     const f = r.fontes || {};
-    const fontes = `Atlas: ${num(f.atlas)} tarefas (atualizado em ${dataHora(f.atlas_atualizado_em)}). ADVBOX: ${num(f.advbox)} tarefas` +
-      (f.advbox_lido_em ? ` (última leitura pela API em ${dataHora(f.advbox_lido_em)}).` : '.');
+    const fAtlas = `Atlas Gestor: ${num(f.atlas)} tarefas (atualizado em ${dataHora(f.atlas_atualizado_em)}).`;
+    const fAdv = `ADVBOX: ${num(f.advbox)} tarefas` + (f.advbox_lido_em ? ` (última leitura pela API em ${dataHora(f.advbox_lido_em)}).` : '.');
+    const fontes = sistema === 'Atlas Gestor' ? fAtlas : sistema === 'ADVBOX' ? fAdv : fAtlas + ' ' + fAdv;
+    const nota = sistema === 'Atlas Gestor' ? 'Prazo fatal = o prazo fatal do Atlas (PF Judicial). Responsável = o principal da tarefa no Atlas.'
+      : sistema === 'ADVBOX' ? 'Prazo fatal = a anotação "PF:" das Observações ou, sem ela, o prazo fatal da tarefa. Responsável = o primeiro da tarefa no ADVBOX.'
+      : 'Prazo fatal = PF Judicial (no Atlas, o prazo fatal dele; no ADVBOX, a anotação "PF:" das Observações) ou, sem ele, o prazo fatal da tarefa. Responsável = o principal da tarefa no Atlas ou o primeiro no ADVBOX.';
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${ESTILO}</style></head><body>` +
       `<div style="font-family:Arial,Helvetica,sans-serif;color:#323232;max-width:980px;font-size:14px;line-height:1.4">` +
       `<div style="font-size:12px;color:#8a6d2b;letter-spacing:.5px;text-transform:uppercase">Controladoria Jurídica · Oliveira e Camilo</div>` +
       `<h1 style="font-size:21px;margin:4px 0 6px;color:#323232">${esc(titulo)}</h1>` +
-      `<p style="margin:0 0 4px">Relatórios de ${esc(semana(r.dia))}, ${data(r.dia)}, separados por equipe e por colaborador. As listas completas estão nas planilhas anexas.</p>` +
+      `<p style="margin:0 0 4px">Relatórios de ${esc(semana(r.dia))}, ${data(r.dia)}` + (sistema ? `, <b>somente com as tarefas do ${esc(sistema)}</b>` : '') +
+      `, separados por equipe e por colaborador. As listas completas estão nas planilhas anexas.</p>` +
       (r.dia === r.hoje ? `<p style="${S.sutil}">Retrato do dia até as ${esc(hora(r.gerado_em))}: o que for concluído depois disso não entra neste e-mail (aparece na Visão geral do painel).</p>` : '') +
       `<p style="${S.sutil}">${esc(fontes)}</p>` + miolo +
-      `<p style="${S.sutil};margin-top:24px;border-top:1px solid #e3e3e3;padding-top:6px">Prazo fatal = PF Judicial (no Atlas, o prazo fatal dele; no ADVBOX, a anotação "PF:" das Observações) ou, sem ele, o prazo fatal da tarefa. ` +
-      `Responsável = o principal da tarefa no Atlas ou o primeiro no ADVBOX. Quantidade de tarefas não mede a qualidade do trabalho. ` +
+      `<p style="${S.sutil};margin-top:24px;border-top:1px solid #e3e3e3;padding-top:6px">${esc(nota)} Quantidade de tarefas não mede a qualidade do trabalho. ` +
       `Gerado pelo sistema da controladoria em ${esc(dataHora(r.gerado_em))}.</p></div></body></html>`;
   }
   const secaoHtml = s => `<h2 style="${S.h2}">${esc(s.titulo)}</h2><p style="${S.sutil}">${esc(s.desc)}</p>` + kpisHtml(s.kpis) + s.corpo;
   const anexo = a => ({ nome: a.nome, tipo: 'text/csv', base64: base64Utf8(a.conteudo) });
 
-  function montar(d) {
-    const r = d.relatorio, max = Number.isFinite(d.max_linhas) ? d.max_linhas : 50, dia = data(r.dia);
-    const secs = relatorios(r, max);
+  function montarUm(d, sistema, r) {
+    const max = Number.isFinite(d.max_linhas) ? d.max_linhas : 50, dia = data(r.dia);
+    const secs = relatorios(r, max, (sistema ? SLUG[sistema] + '_' : '') + r.dia);
+    const tag = sistema ? ` — ${sistema}` : '', chave = sistema ? SLUG[sistema] + '_' : '';
     const rodapeTxt = '\n\nAs listas completas, por equipe e por colaborador, estão nas planilhas anexas.\nControladoria Jurídica · Oliveira e Camilo';
+    const so = sistema ? `Somente as tarefas do ${sistema}.\n\n` : '';
     if (d.modo === 'separados') {
-      return secs.map(s => ({ chave: s.chave, assunto: `${s.titulo} — ${dia}`,
-        html: envolver(`${s.titulo} — ${dia}`, r, secaoHtml(s)), texto: `${s.titulo} — ${dia}\n\n${s.texto}${rodapeTxt}`, anexos: [anexo(s.anexo)] }));
+      return secs.map(s => ({ chave: chave + s.chave, sistema, assunto: `${s.titulo}${tag} — ${dia}`,
+        html: envolver(`${s.titulo}${tag} — ${dia}`, r, secaoHtml(s), sistema), texto: `${s.titulo}${tag} — ${dia}\n\n${so}${s.texto}${rodapeTxt}`, anexos: [anexo(s.anexo)] }));
     }
-    const titulo = `Relatórios diários da controladoria — ${dia}`;
-    return [{ chave: 'unico', assunto: titulo, html: envolver(titulo, r, secs.map(secaoHtml).join('')),
-      texto: `${titulo}\n\n` + secs.map(s => `${s.titulo}\n${s.texto}`).join('\n\n') + rodapeTxt, anexos: secs.map(s => anexo(s.anexo)) }];
+    const titulo = `Relatórios diários da controladoria${tag} — ${dia}`;
+    return [{ chave: chave + 'unico', sistema, assunto: titulo, html: envolver(titulo, r, secs.map(secaoHtml).join(''), sistema),
+      texto: `${titulo}\n\n${so}` + secs.map(s => `${s.titulo}\n${s.texto}`).join('\n\n') + rodapeTxt, anexos: secs.map(s => anexo(s.anexo)) }];
+  }
+  // sistema sem nenhuma tarefa no relatório (por exemplo, ADVBOX sem leitura): sem rascunho
+  const temTarefas = r => (r.fontes ? Number(r.fontes.atlas || 0) + Number(r.fontes.advbox || 0) : 1) > 0;
+  function montar(d) {
+    if (Array.isArray(d.relatorios)) return d.relatorios.filter(x => x.relatorio && temTarefas(x.relatorio)).flatMap(x => montarUm(d, x.sistema, x.relatorio));
+    return montarUm(d, null, d.relatorio);
   }
 
   raiz.OCRelatorioDiretoria = { montar, csv, agrupar, resumos };

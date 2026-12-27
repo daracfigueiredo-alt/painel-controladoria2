@@ -23,6 +23,8 @@ process.on('exit', () => { if (srv) srv.kill(); });
   await new Promise(ok => srv.stdout.once('data', ok));
   const browser = await chromium.launch();
   const page = await (await browser.newContext({ viewport: { width: 1360, height: 900 } })).newPage();
+  // 0080: a base fictícia é uma exportação do Excel do ADVBOX, então as telas são conferidas com o sistema ADVBOX
+  await page.addInitScript(() => { if (!localStorage.getItem('ctrl-sistema')) localStorage.setItem('ctrl-sistema', 'advbox'); });
   const erros = []; page.on('console', m => { if (m.type() === 'error') erros.push(m.text()); }); page.on('pageerror', e => erros.push(e.message));
   const falhasHttp = []; page.on('response', async r => { if (r.status() >= 400) falhasHttp.push(`${r.status()} ${r.url().replace(/^.*\/(rest|auth)\/v1\//, '')} ${(await r.text().catch(() => '')).slice(0, 120)}`); });
   const tela = n => page.screenshot({ path: path.join(SAIDA, n + '.png'), fullPage: true });
@@ -53,6 +55,15 @@ process.on('exit', () => { if (srv) srv.kill(); });
   check('Valores conhecidos da base fictícia aparecem na tela', '7|2|1|1|1|2|1|3',
     ['pendentes', 'vencidas', 'pf_judicial_vencido_conferir', 'vencem_hoje', 'd4_criticas', 'concluidas', 'pedidos_reagendamento', 'reagendamentos_efetivados'].map(k => kpis[ROT[k]]).join('|'));
   check('Aviso de atualização da base exibido', 'true', /Posição atual = /.test(await page.textContent('#conteudo')));
+  // 0080: com o Atlas escolhido, nenhuma destas tarefas (todas do ADVBOX) aparece; volta ao ADVBOX
+  await page.selectOption('.vg .filtro-sistema', 'atlas');
+  await page.waitForFunction(() => { const k = [...document.querySelectorAll('.vg-fontes')].map(x => x.textContent).join(''); return /^Atlas Gestor/.test(k); });
+  await abrirAntes();
+  const kAtlas = await page.$$eval('.vg-antes .kpi', ks => Object.fromEntries(ks.map(k => [k.querySelector('.kpi-rotulo').textContent, k.querySelector('.kpi-valor').textContent])));
+  check('Sistema Atlas: nenhuma tarefa pendente do ADVBOX nos indicadores', '0', kAtlas[ROT.pendentes]);
+  await page.selectOption('.vg .filtro-sistema', 'advbox');
+  await page.waitForFunction(() => /^ADVBOX/.test([...document.querySelectorAll('.vg-fontes')].map(x => x.textContent).join('')));
+  await abrirAntes();
   // detalhamento = número do cartão
   await page.click(`.vg-antes .kpi:has(.kpi-rotulo:text-is("${ROT.vencidas}"))`);
   await page.waitForSelector('dialog.detalhe[open] table');

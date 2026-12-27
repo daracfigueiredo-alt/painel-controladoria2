@@ -30,7 +30,7 @@
     raiz.append(h('p', { class: 'sutil' }, 'Clique em qualquer número para ver os registros que o compõem.'));
     const filtros = h('div'), corpo = h('div');
     raiz.append(filtros, corpo);
-    filtros.append(await C().barraFiltros(ctx, { rotuloPeriodo: 'Período (conclusões, protocolos, reagendamentos)' }, () => desenhar()));
+    filtros.append(await C().barraFiltros(ctx, { rotuloPeriodo: 'Período (conclusões, protocolos, reagendamentos)', sistema: !opcoes.semTitulo }, () => desenhar()));   // dentro da Visão geral, vale o campo de cima
     async function desenhar() {
       corpo.textContent = ''; corpo.append(h('p', { class: 'sutil' }, 'Calculando…'));
       const p = C().params();

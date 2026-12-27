@@ -28,6 +28,9 @@ for f in [os.path.join(HERE, "00_stub_supabase_local.sql")] + MIG:
     r = subprocess.run(PSQL + ["-d", DB, "-f", f], capture_output=True, text=True)
     if r.returncode: raise SystemExit(f + "\n" + r.stderr)
 check("0078 aplica de novo sem erro (idempotente)", "0", subprocess.run(PSQL + ["-d", DB, "-f", os.path.join(MIGDIR, "0078_visao_geral_relatorios.sql")], capture_output=True).returncode)
+# a reaplicação da 0078 devolve as funções dela; as migrações seguintes (0079, 0080…) são reaplicadas para voltar ao estado final
+for f in [m for m in MIG if os.path.basename(m) > "0078_visao_geral_relatorios.sql"]:
+    subprocess.run(PSQL + ["-d", DB, "-f", f], capture_output=True, check=True)
 
 q(f"""insert into colaboradores (nome_advbox, origem, equipe_id, advbox_user_id) values
     ('ANA ADVOGADA','administrativo',(select id from equipes where nome='Celeste'), null),

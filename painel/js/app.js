@@ -19,12 +19,12 @@
     { id: 'admin',  nome: 'Administração' }
   ];
   const AREAS = [
-    { id: 'diretoria',     grupo: 'geral',  nome: 'Painel da diretoria',           etapa: 12, papeis: ['admin', 'diretoria'], abrir: c => window.Gestao.diretoria(c, contexto) },
-    { id: 'visao-geral',   grupo: 'geral',  nome: 'Visão geral',                   etapa: 4, abrir: c => window.VisaoGeral.abrir(c, contexto) },   // 0078: os 4 relatórios do dia
-    { id: 'colaboradores', grupo: 'geral',  nome: 'Indicadores por colaborador',   etapa: 4, abrir: c => window.Indicadores.porColaborador(c, contexto) },
-    { id: 'prazos',        grupo: 'geral',  nome: 'Prazos em risco',               etapa: 4, abrir: c => window.Riscos.prazos(c, contexto) },
-    { id: 'reagendamentos',grupo: 'geral',  nome: 'Reagendamentos',                etapa: 4, abrir: c => window.Riscos.reagendamentos(c, contexto) },
-    { id: 'tratativa',     grupo: 'geral',  nome: 'Tratativa',                     etapa: 4, abrir: c => window.Riscos.tratativa(c, contexto) },
+    { id: 'diretoria',     grupo: 'geral',  nome: 'Painel da diretoria',           etapa: 12, papeis: ['admin', 'diretoria'], sistema: 'atlas', abrir: c => window.Gestao.diretoria(c, contexto) },
+    { id: 'visao-geral',   grupo: 'geral',  nome: 'Visão geral',                   etapa: 4, sistema: 'escolha', abrir: c => window.VisaoGeral.abrir(c, contexto) },   // 0078: os 4 relatórios do dia
+    { id: 'colaboradores', grupo: 'geral',  nome: 'Indicadores por colaborador',   etapa: 4, sistema: 'escolha', abrir: c => window.Indicadores.porColaborador(c, contexto) },
+    { id: 'prazos',        grupo: 'geral',  nome: 'Prazos em risco',               etapa: 4, sistema: 'escolha', abrir: c => window.Riscos.prazos(c, contexto) },
+    { id: 'reagendamentos',grupo: 'geral',  nome: 'Reagendamentos',                etapa: 4, sistema: 'escolha', abrir: c => window.Riscos.reagendamentos(c, contexto) },
+    { id: 'tratativa',     grupo: 'geral',  nome: 'Tratativa',                     etapa: 4, sistema: 'escolha', abrir: c => window.Riscos.tratativa(c, contexto) },
     { id: 'audiencias',    grupo: 'geral',  nome: 'Audiências',                    etapa: 16, abrir: c => window.Audiencias.abrir(c, contexto) },
     // Documentos enviados pelos clientes no ChatGuru (0077): todos os perfis; o banco filtra pela equipe do cliente.
     { id: 'documentos-clientes', grupo: 'geral', nome: 'Documentos do cliente',    etapa: 26, abrir: c => window.DocumentosClientes.abrir(c, contexto) },
@@ -63,8 +63,18 @@
     setItem: (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) { /* sem armazenamento */ } },
     removeItem: k => { try { sessionStorage.removeItem(k); } catch (e) { /* idem */ } }
   };
+  // 0080: o sistema escolhido (Atlas ou ADVBOX) vai ao banco no cabeçalho x-sistema, só nos pedidos de dados (/rest/v1/);
+  // as Edge Functions não recebem o cabeçalho. Se o navegador recusar o pedido com ele, repete sem e avisa na tela.
+  async function buscar(url, opcoes) {
+    const s = window.Comum && window.Comum.sistemaAtual();
+    if (!s || String(url).indexOf('/rest/v1/') < 0) return fetch(url, opcoes);
+    const cab = new Headers((opcoes && opcoes.headers) || {}); cab.set('x-sistema', s);
+    try { return await fetch(url, Object.assign({}, opcoes, { headers: cab })); }
+    catch (e) { window.Comum.marcarCabecalhoRecusado(); return fetch(url, opcoes); }
+  }
   contexto.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
-    auth: { persistSession: true, storage: armazenamento, autoRefreshToken: true, detectSessionInUrl: false }
+    auth: { persistSession: true, storage: armazenamento, autoRefreshToken: true, detectSessionInUrl: false },
+    global: { fetch: buscar }
   });
 
   async function carregarSessao() {
@@ -124,6 +134,8 @@
     }
     desenharMenu();
     const area = AREAS.find(a => a.id === id);
+    // 0080: sistema da tela (campo "Sistema", só Atlas ou nenhum); trocar o sistema redesenha a tela inteira
+    window.Comum.definirSistemaArea(area.sistema || (area.grupo === 'atlas' ? 'atlas' : null), navegar);
     const c = $('conteudo'); c.textContent = '';
     if (!pode(area)) {
       c.append(h('h1', {}, area.nome), UI.aviso('info', area.papeis.length === 1 && area.papeis[0] === 'admin' ? 'Área restrita ao administrador da controladoria.'

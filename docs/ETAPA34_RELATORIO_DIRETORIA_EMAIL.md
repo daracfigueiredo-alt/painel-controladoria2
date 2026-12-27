@@ -30,7 +30,9 @@ A ferramenta **rascunha** esses e-mails sozinha às 17h, de segunda a sexta, na 
 
 ## O e-mail
 
-- **Assunto:** "Relatórios diários da controladoria — 23/12/2026".
+**Desde a 0080 (27/12/2026), Atlas e ADVBOX vêm em rascunhos separados.** Saem dois rascunhos por dia, um com as tarefas do Atlas Gestor e outro com as do ADVBOX; os dois sistemas nunca aparecem no mesmo relatório. Se um sistema não tiver nenhuma tarefa no relatório, por exemplo o ADVBOX ainda sem leitura pela API, o rascunho dele não é criado.
+
+- **Assunto:** "Relatórios diários da controladoria — Atlas Gestor — 23/12/2026" e "Relatórios diários da controladoria — ADVBOX — 23/12/2026".
 - **Corpo:** os 4 relatórios, cada um com:
   - os números do dia;
   - as tabelas **Por equipe** e **Por colaborador**;
@@ -39,7 +41,7 @@ A ferramenta **rascunha** esses e-mails sozinha às 17h, de segunda a sexta, na 
     - 2: as vencidas e as que vencem no dia;
     - 3: as pendentes;
     - 4: as não cumpridas, com a justificativa ou "Sem justificativa".
-- **Planilhas anexas:** as 4 planilhas (CSV), iguais às do botão "Baixar planilha" do painel e com todas as tarefas.
+- **Planilhas anexas:** as 4 planilhas (CSV) de cada sistema, iguais às do botão "Baixar planilha" do painel e com todas as tarefas; o nome traz o sistema (`produtividade_atlas_2026-12-23.csv`, `produtividade_advbox_2026-12-23.csv`).
 - **Limite do corpo:** cada lista mostra no máximo 50 tarefas (parâmetro `relatorio_diretoria_max_linhas`); o resto fica só na planilha. Assim o e-mail fica abaixo do limite em que o Gmail corta a mensagem (102 KB). Com 3.000 tarefas por relatório, o corpo ficou em 47 KB.
 - **Horário do retrato:** às 17h o dia ainda não acabou, e o e-mail avisa: "Retrato do dia até as 17:xx". O que for concluído depois aparece na Visão geral do painel, que pode ser impressa ou baixada a qualquer hora.
 
@@ -49,7 +51,7 @@ A ferramenta **rascunha** esses e-mails sozinha às 17h, de segunda a sexta, na 
 |---|---|---|
 | `relatorio_diretoria_destinatarios` | os 3 e-mails da diretoria (de `acessos_previstos`), **provisório** | "Para" do rascunho |
 | `relatorio_diretoria_copia` | vazio | "Cc" do rascunho |
-| `relatorio_diretoria_modo` | `"unico"`, **provisório** | `"unico"` = um e-mail com os 4 relatórios; `"separados"` = um e-mail por relatório |
+| `relatorio_diretoria_modo` | `"unico"`, **provisório** | `"unico"` = um e-mail por sistema com os 4 relatórios; `"separados"` = um e-mail por relatório e por sistema (até 8) |
 | `relatorio_diretoria_ativo` | `true` | `false` suspende os rascunhos sem mexer no script |
 | `relatorio_diretoria_max_linhas` | `50` | tarefas por lista no corpo do e-mail |
 | `relatorio_diretoria_pular_feriados` | `true` | não rascunha em feriado nacional |

@@ -12,27 +12,35 @@ const semTags = h => h.replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(
 
 const arq = process.argv[2];
 if (arq) {
-  const d = JSON.parse(fs.readFileSync(arq, 'utf8')), r = d.relatorio;
-  const [e] = R.montar(d);
-  check('um e-mail (modo único) com assunto do dia', 'Relatórios diários da controladoria — 16/12/2026', e.assunto);
-  check('4 planilhas anexas, mesmos nomes do painel', ['produtividade_2026-12-16.csv', 'prazos_em_aberto_2026-12-16.csv',
-    'prazos_fatais_dia_seguinte_2026-12-16.csv', 'cumprimento_prazos_fatais_2026-12-16.csv'], e.anexos.map(a => a.nome));
-  const t = semTags(e.html);
-  check('os 4 relatórios no corpo, com "Por equipe" e "Por colaborador" em cada', [4, 4, 4],
-    [['1. Produtividade diária', '2. Prazos em aberto', '3. Prazos fatais do dia seguinte', '4. Cumprimento dos prazos fatais do dia'].filter(x => t.includes(x)).length,
-     (t.match(/Por equipe/g) || []).length, (t.match(/Por colaborador/g) || []).length]);
-  check('cada colaborador do dia aparece no corpo', true, ['ANA ADVOGADA', 'BRUNO ADVOGADO', 'CAIO ADVBOX'].every(c => t.includes(c)));
-  check('cada tarefa concluída no dia aparece', true, r.produtividade.every(x => t.includes(x.compromisso)));
-  const nao = r.pf_do_dia.filter(x => x.situacao !== 'cumprido');
-  check('não cumpridos do dia: cada um com a justificativa ou "Sem justificativa"', true,
-    nao.length > 0 && nao.every(x => t.includes(x.compromisso)) && nao.every(x => x.justificativa ? t.includes(x.justificativa.texto) : t.includes('Sem justificativa')));
-  const csv4 = csvDe(e.anexos[3]);
+  const d = JSON.parse(fs.readFileSync(arq, 'utf8'));
+  const emails = R.montar(d);
+  check('0080: um e-mail por sistema (Atlas Gestor e ADVBOX), assunto com o sistema', ['Relatórios diários da controladoria — Atlas Gestor — 16/12/2026',
+    'Relatórios diários da controladoria — ADVBOX — 16/12/2026'], emails.map(e => e.assunto));
+  check('planilhas com o sistema no nome', ['produtividade_atlas_2026-12-16.csv', 'prazos_em_aberto_atlas_2026-12-16.csv',
+    'prazos_fatais_dia_seguinte_atlas_2026-12-16.csv', 'cumprimento_prazos_fatais_atlas_2026-12-16.csv'], emails[0].anexos.map(a => a.nome));
+  for (const [k, e] of emails.entries()) {
+    const r = d.relatorios[k].relatorio, outro = d.relatorios[1 - k].relatorio, t = semTags(e.html), sis = d.relatorios[k].sistema;
+    const todas = x => [...x.produtividade, ...x.em_aberto, ...x.pf_seguinte, ...x.pf_do_dia];
+    check(`${sis}: só tarefas do próprio sistema no relatório`, true, todas(r).every(x => x.origem === (sis === 'ADVBOX' ? 'ADVBOX' : 'Atlas')));
+    check(`${sis}: nenhuma tarefa do outro sistema no corpo nem nas planilhas`, true,
+      todas(outro).every(x => !t.includes(x.compromisso) && e.anexos.every(a => !csvDe(a).includes(x.compromisso))));
+    check(`${sis}: os 4 relatórios, com "Por equipe" e "Por colaborador" em cada`, [4, 4, 4],
+      [['1. Produtividade diária', '2. Prazos em aberto', '3. Prazos fatais do dia seguinte', '4. Cumprimento dos prazos fatais do dia'].filter(x => t.includes(x)).length,
+       (t.match(/Por equipe/g) || []).length, (t.match(/Por colaborador/g) || []).length]);
+    check(`${sis}: cada tarefa concluída no dia aparece`, true, r.produtividade.every(x => t.includes(x.compromisso)));
+    const nao = r.pf_do_dia.filter(x => x.situacao !== 'cumprido');
+    check(`${sis}: não cumpridos com a justificativa ou "Sem justificativa"`, true,
+      nao.every(x => t.includes(x.compromisso)) && nao.every(x => x.justificativa ? t.includes(x.justificativa.texto) : t.includes('Sem justificativa')));
+    check(`${sis}: planilhas com uma linha por tarefa`, [r.produtividade.length, r.em_aberto.length, r.pf_seguinte.length, r.pf_do_dia.length],
+      e.anexos.map(a => csvDe(a).split('\r\n').length - 1));
+    check(`${sis}: corpo diz "somente com as tarefas do ${sis}"`, true, t.includes('somente com as tarefas do ' + sis));
+  }
   check('planilha do cumprimento: BOM, ";" e cabeçalho do painel', '\ufeffEquipe;Colaborador;Sistema;Tarefa;Processo;Partes;Prazo fatal;Situação;Concluída em;Justificativa;Origem da justificativa;Justificado por;Justificado em',
-    csv4.split('\r\n')[0]);
-  check('planilhas com uma linha por tarefa', [r.produtividade.length, r.em_aberto.length, r.pf_seguinte.length, r.pf_do_dia.length],
-    e.anexos.map(a => csvDe(a).split('\r\n').length - 1));
-  check('texto simples com o resumo por colaborador', true, e.texto.includes('Concluídas no dia: ' + r.produtividade.length) && e.texto.includes('ANA ADVOGADA'));
-  check('links das tarefas do Atlas no corpo', true, r.produtividade.filter(x => x.link).every(x => e.html.includes(x.link.replace(/&/g, '&amp;'))));
+    csvDe(emails[0].anexos[3]).split('\r\n')[0]);
+  check('links das tarefas do Atlas no corpo', true, d.relatorios[0].relatorio.produtividade.filter(x => x.link).every(x => emails[0].html.includes(x.link.replace(/&/g, '&amp;'))));
+  const semAdv = { ...d, relatorios: [d.relatorios[0], { sistema: 'ADVBOX', relatorio: { ...d.relatorios[1].relatorio, fontes: { atlas: 0, advbox: 0 } } }] };
+  check('sistema sem nenhuma tarefa: sem rascunho dele', ['Atlas Gestor'], R.montar(semAdv).map(e => e.sistema));
+  check('modo separados com 2 sistemas: 8 e-mails', 8, R.montar({ ...d, modo: 'separados' }).length);
 }
 
 // ---------------------------------------------------------------- dados sintéticos

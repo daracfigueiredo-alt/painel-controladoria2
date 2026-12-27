@@ -56,13 +56,15 @@ const ID = /^[a-z_][a-z0-9_]*$/;
 const json = (res, st, corpo, extra = {}) => { res.writeHead(st, { 'Content-Type': 'application/json', ...extra }); res.end(corpo === undefined ? '' : JSON.stringify(corpo)); };
 const lerCorpo = req => new Promise((ok, falha) => { const ch = []; req.on('data', d => ch.push(d)); req.on('end', () => ok(Buffer.concat(ch).toString('utf8'))); req.on('error', falha); });
 
-async function comPapel(claims, fn) {
+async function comPapel(claims, fn, cabecalhos) {
   const c = await pool.connect();
   try {
     await c.query('begin');
     // chave de serviço (rotina agendada): como no Supabase, ignora a RLS
     if (claims.role !== 'service_role') await c.query(`set local role ${claims.role === 'authenticated' ? 'authenticated' : 'anon'}`);
     await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify(claims)]);
+    // como o PostgREST: cabeçalhos da requisição (nomes em minúsculas) em request.headers (0080: x-sistema)
+    if (cabecalhos) await c.query("select set_config('request.headers', $1, true)", [JSON.stringify(cabecalhos)]);
     const r = await fn(c);
     await c.query('commit');
     return r;
@@ -91,7 +93,7 @@ async function rest(req, res, url, claims) {
       // Como o PostgREST: função que devolve conjunto (SETOF/TABLE) -> lista de objetos; senão, o valor.
       const conj = (await pool.query("select bool_or(proretset) c from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1", [fn])).rows[0].c;
       const sql = conj ? `select * from public.${fn}(${argsSql})` : `select public.${fn}(${argsSql}) as r`;
-      const r = await comPapel(claims, c => c.query(sql, vals));
+      const r = await comPapel(claims, c => c.query(sql, vals), req.headers);
       return json(res, 200, conj ? r.rows : r.rows[0].r);
     } catch (e) { return erroPg(res, e); }
   }
@@ -115,7 +117,7 @@ async function rest(req, res, url, claims) {
   }
   const sql = `select ${cols.join(', ')} from public.${tabela}${where.length ? ' where ' + where.join(' and ') : ''}${ordem}${limite}`;
   try {
-    const r = await comPapel(claims, c => c.query(sql, vals));
+    const r = await comPapel(claims, c => c.query(sql, vals), req.headers);
     if ((req.headers.accept || '').includes('vnd.pgrst.object')) {
       if (r.rows.length !== 1) return json(res, 406, { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: `${r.rows.length} rows` });
       return json(res, 200, r.rows[0]);
