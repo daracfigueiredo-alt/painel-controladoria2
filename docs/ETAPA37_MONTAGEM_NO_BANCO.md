@@ -79,4 +79,4 @@ Teste de carga da suíte: 6.263 linhas (563 do Atlas e 5.700 do ADVBOX) foram ca
 | `tests/advbox/testar_leitura_tarefas.mjs`: retrato em partes de 500 e `base_pendente`; carga em 4 chamadas; processamento até o fim; sem tempo (aviso); banco sem a 0083; opção desligada; sem retrato | 30 |
 | `tests/atlas/testar_edge.js`: sincronização montada no banco | 28 |
 
-**Teste real:** ainda não feito.
+**Teste real (27/12/2026, informado pela controladoria):** a 0083 foi aplicada no `controladoria-homologacao`, a `advbox-sync` e a `atlas-sync` foram publicadas, e tudo está funcionando bem. Não foram registrados o número do lote, os tempos nem as contagens.
