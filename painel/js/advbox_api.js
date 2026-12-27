@@ -141,7 +141,7 @@
         'Ligado: cada fotografia da base passa a ter as tarefas do Atlas e as do ADVBOX (indicadores, D-4, prazos em risco, tratativa). ' +
         'Substitui a importação diária do Excel. Confira os números da leitura de tarefas antes de ligar.'),
       linha('advbox_agendamentos_ativos', auto, 'Rotinas automáticas',
-        'Tarefas às 18:20 em dias úteis (a base é gravada às 18:30, junto com o Atlas), publicações a cada 2 horas das 8h às 20h, processos às 23:30 e andamentos às 6:10.'),
+        'Tarefas às 16:30 em dias úteis (a base é gravada às 16:40, junto com o Atlas), publicações a cada 2 horas das 8h às 20h, processos às 23:30 e andamentos às 6:10.'),
       saida);
   }
 

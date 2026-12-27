@@ -45,7 +45,7 @@ begin
          (select valor #>> '{}' from public.parametros where chave = 'cnj_captura_url') cnj,
          (select valor #>> '{}' from public.parametros where chave = 'atlas_cadastro_url') cad into u;
   for j in select * from (values
-      ('controladoria_fim_expediente', '30 21 * * 1-5', u.fim, '{"acao":"fim_expediente"}', ''),
+      ('controladoria_fim_expediente', '40 19 * * 1-5', u.fim, '{"acao":"fim_expediente"}', ''),
       ('controladoria_cnj_carteira',   '45 2 * * *',    u.cnj, '{"acao":"carteira"}', ''),
       ('controladoria_cnj_lote',       '*/2 3-9 * * *', u.cnj, '{"acao":"lote"}', ''),
       ('controladoria_cnj_oab',        '20 9,20 * * *', u.cnj, '{"acao":"oab"}', ''),

@@ -23,7 +23,7 @@
     let advogados = null;
     raiz.append(h('h1', {}, 'Audiências'),
       h('p', { class: 'subtitulo' }, 'Intimações do CNJ e da Webjur'),
-      h('p', { class: 'sutil' }, 'O robô lê as intimações (a cada hora e no double check das 18:30) e monta a agenda com data, hora, tipo, modalidade e link. ',
+      h('p', { class: 'sutil' }, 'O robô lê as intimações (a cada hora e no double check das 16:40) e monta a agenda com data, hora, tipo, modalidade e link. ',
         'Quando a intimação não traz a data (ex.: "audiência designada" no Projudi ou no eproc), a audiência fica como "sem data" até alguém completar. ',
         'A equipe vem da letra do código do cliente (C = Celeste, P = Prime, G = Gold, E = Êxitos, D = Delta).'));
     const topo = h('div'), corpo = h('div'); raiz.append(topo, corpo);

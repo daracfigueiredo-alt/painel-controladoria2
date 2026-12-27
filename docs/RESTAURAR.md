@@ -95,7 +95,7 @@ Get-ChildItem supabase\migrations\*.sql | Sort-Object Name | ForEach-Object {
 
 | Agendamento | Quando |
 |---|---|
-| fim do expediente | 18:30, dias úteis |
+| fim do expediente | 16:40, dias úteis (18:30 até a 0081) |
 | carteira do CNJ | 23:45 |
 | lotes do CNJ | a cada 2 min, das 0h às 6h |
 | OAB no CNJ | 6:20 e 17:20 |
@@ -151,7 +151,7 @@ O script está em `integracoes\apps_script\triagem_webjur.gs`.
 - [ ] "Testar conexão" com o Atlas está ok.
 - [ ] Uma sincronização foi feita sem erro.
 - [ ] As Configurações mostram os parâmetros e os perfis. A quantidade bate com o `conferencia.txt`.
-- [ ] No dia seguinte, o Log de integração mostra a rotina das 18:30 e a captura do CNJ.
+- [ ] No dia seguinte, o Log de integração mostra a rotina das 16:40 e a captura do CNJ.
 - [ ] A extensão abre o painel lateral numa tarefa do Atlas.
 - [ ] Opcional: com PostgreSQL local, rode a bateria de testes, que usa só dados fictícios (ver `CLAUDE.md`).
 
