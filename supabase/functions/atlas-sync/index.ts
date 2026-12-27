@@ -36,7 +36,9 @@ const CORS = {
 const resp = (status: number, corpo: unknown) =>
   new Response(JSON.stringify(corpo), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
-const BLOCO_BASE = 500;   // linhas por parte da fotografia da base (0082)
+const BLOCO_BASE = 500;     // linhas por parte da fotografia da base (0082; banco sem a 0083)
+const BLOCO_CARGA = 2000;   // 0083: linhas por chamada de importacao_lote_carregar (só guarda, não processa)
+const LIMITE_MONTAGEM_MS = Number(Deno.env.get('ATLAS_LIMITE_MONTAGEM_MS') ?? '110000');   // a Edge Function para em ~150 s
 
 class ErroAtlas extends Error {
   constructor(public status: number, public code: string, msg: string, public extra: unknown = null) { super(msg); }
@@ -178,24 +180,55 @@ async function sincronizar(token: string) {
   try { linhasAdvbox = (await rpc(token, 'advbox_linhas_para_base', {})) ?? []; } catch { /* sem 0072 */ }
   linhas.push(...linhasAdvbox);
   const carimbo = inicio.toISOString();
-  // 0082 (27/12/2026): a fotografia só vira a base atual inteira. O lote nasce "em montagem", as partes entram nele
-  // e o fechamento confere o total de linhas; se uma parte falhar, a base continua a anterior. Blocos de 500
-  // (antes 1.000: a parte 2 estourou o tempo limite e o lote 59 ficou pela metade como base atual).
+  // 0082 (27/12/2026): a fotografia só vira a base atual inteira. O lote nasce "em montagem" e o fechamento confere
+  // o total de linhas; se uma parte falhar, a base continua a anterior.
+  // 0083 (27/12/2026): as linhas são carregadas no banco (só guardadas) e importadas lá, em chamadas curtas de
+  // importacao_lote_processar (partes de 500 por até 4 s cada chamada). Se o tempo desta função acabar antes, a
+  // rotina controladoria_lotes_montagem (a cada minuto, no banco) termina, fecha e registra o "em andamento".
   let lote: number | null = null; const resultados: any[] = [];
   try { lote = await rpc(token, 'importacao_lote_abrir', { p_data_exportacao: carimbo, p_descricao: `Atlas — sincronização ${carimbo}` }); }
   catch (e) { if ((e as ErroAtlas).status !== 404) throw e; /* banco sem a 0082: como antes, lote aberto pela 1ª parte */ }
   const emMontagem = lote !== null;
-  for (const [i, bloco] of emBlocos(linhas, BLOCO_BASE).entries()) {
-    const nome = `Atlas — sincronização ${carimbo} (parte ${i + 1})`;
-    const r = await rpc(token, 'importar_arquivo', {
-      p_nome_arquivo: nome, p_hash_arquivo: await sha256(carimbo + '|' + i + '|' + JSON.stringify(bloco)),
-      p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: false,
-    });
-    if (r?.status !== 'concluida') throw new ErroAtlas(500, 'importacao_falhou', `Parte ${i + 1}: ${r?.mensagem ?? r?.status}`
-      + (emMontagem ? ' A base atual continua a anterior.' : ''), r);
-    lote = r.lote_id; resultados.push(r);
+  let noBanco = emMontagem, proc: any = null, chamadas = 0;
+  if (noBanco) {
+    try {
+      for (const [i, bloco] of emBlocos(linhas, BLOCO_CARGA).entries())
+        await rpc(token, 'importacao_lote_carregar', { p_lote: lote, p_inicio: i * BLOCO_CARGA + 1, p_linhas: bloco, p_total: linhas.length });
+    } catch (e) { if ((e as ErroAtlas).status !== 404) throw e; noBanco = false; /* banco sem a 0083 */ }
   }
-  const fechamento = emMontagem ? await rpc(token, 'importacao_lote_fechar', { p_lote: lote, p_linhas_esperadas: linhas.length }) : null;
+  if (noBanco) {
+    do {
+      proc = await rpc(token, 'importacao_lote_processar', { p_lote: lote, p_segundos: 4 }); chamadas++;
+      if (proc?.ocupado) await new Promise(r => setTimeout(r, 2000));   // a rotina do banco está processando este lote
+    } while (!proc?.final && Date.now() - inicio.getTime() < LIMITE_MONTAGEM_MS);
+  } else {
+    for (const [i, bloco] of emBlocos(linhas, BLOCO_BASE).entries()) {
+      const nome = `Atlas — sincronização ${carimbo} (parte ${i + 1})`;
+      const r = await rpc(token, 'importar_arquivo', {
+        p_nome_arquivo: nome, p_hash_arquivo: await sha256(carimbo + '|' + i + '|' + JSON.stringify(bloco)),
+        p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: false,
+      });
+      if (r?.status !== 'concluida') throw new ErroAtlas(500, 'importacao_falhou', `Parte ${i + 1}: ${r?.mensagem ?? r?.status}`
+        + (emMontagem ? ' A base atual continua a anterior.' : ''), r);
+      lote = r.lote_id; resultados.push(r);
+    }
+  }
+  const concluida = noBanco ? !!proc?.final : true;
+  const fechamento = noBanco ? (proc?.fechamento ?? null)
+    : emMontagem ? await rpc(token, 'importacao_lote_fechar', { p_lote: lote, p_linhas_esperadas: linhas.length }) : null;
+  if (!concluida) {
+    // a montagem continua no banco; o "em andamento" é registrado lá quando o lote fechar
+    let wf0: any = null;
+    try { wf0 = await rpc(token, 'wf_registrar_atlas', { p_itens: concluidas.map(t => ({ id: t.id, status: t.status })) }); } catch { /* sem 0061 */ }
+    return {
+      tarefas_advbox: linhasAdvbox.length, lote_id: lote, tarefas: tarefas.length, abertas: abertas.length, concluidas_recentes: concluidas.length,
+      fotografia_inteira: true, concluida: false, partes: proc?.partes, feitas: proc?.feitas, chamadas,
+      workflows_concluidas: wf0?.concluidas ?? 0,
+      aviso: `Fotografia carregada; ${proc?.feitas ?? 0} de ${proc?.partes} partes importadas. O banco termina o resto sozinho em poucos minutos `
+        + '(rotina controladoria_lotes_montagem); até lá, a base atual continua a anterior.',
+      segundos: Math.round((Date.now() - inicio.getTime()) / 1000),
+    };
+  }
   // 0058: tarefa "em andamento" no Atlas conta como início da tratativa (controladoria, 17/11/2026)
   const andamento = await rpc(token, 'atlas_registrar_em_andamento', { p_lote: lote });
   // 0061: etapas de workflow concluídas no Atlas (rede de segurança do ciclo de 10 minutos)
@@ -203,13 +236,13 @@ async function sincronizar(token: string) {
   try { wf = await rpc(token, 'wf_registrar_atlas', { p_itens: concluidas.map(t => ({ id: t.id, status: t.status })) }); } catch { /* sem 0061 */ }
   return {
     tarefas_advbox: linhasAdvbox.length,
-    partes: resultados.length, fotografia_inteira: emMontagem, fechamento,
+    partes: noBanco ? proc?.partes : resultados.length, chamadas, fotografia_inteira: emMontagem, concluida: true, fechamento,
     workflows_concluidas: wf?.concluidas ?? 0,
     inicios_por_andamento: andamento?.registrados ?? 0,
     lote_id: lote, tarefas: tarefas.length, abertas: abertas.length, concluidas_recentes: concluidas.length,
-    novas: resultados.reduce((s, r) => s + (r.tarefas_novas ?? 0), 0),
-    ja_conhecidas: resultados.reduce((s, r) => s + (r.tarefas_ja_conhecidas ?? 0), 0),
-    rejeitadas: resultados.reduce((s, r) => s + (r.rejeitadas ?? 0), 0),
+    novas: noBanco ? (proc?.novas ?? 0) : resultados.reduce((s, r) => s + (r.tarefas_novas ?? 0), 0),
+    ja_conhecidas: noBanco ? (proc?.ja_conhecidas ?? 0) : resultados.reduce((s, r) => s + (r.tarefas_ja_conhecidas ?? 0), 0),
+    rejeitadas: noBanco ? (proc?.rejeitadas ?? 0) : resultados.reduce((s, r) => s + (r.rejeitadas ?? 0), 0),
     importacoes: resultados.map(r => r.importacao_id), segundos: Math.round((Date.now() - inicio.getTime()) / 1000),
   };
 }

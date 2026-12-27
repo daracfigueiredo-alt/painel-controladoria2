@@ -6,7 +6,8 @@
 // Ações (POST JSON {acao}):
 //   testar        -> GET /settings (confere o token; guarda usuários e tipos de tarefa; liga usuários aos colaboradores)
 //   tarefas       -> GET /posts (pendentes desde advbox_tarefas_desde + concluídas recentes) -> retrato advbox_tarefas_cache;
-//                    pelo painel, com advbox_tarefas_na_base ligado, grava também a fotografia nova (Atlas da base atual + ADVBOX)
+//                    pelo painel, com advbox_tarefas_na_base ligado, responde base_pendente (o painel chama "fotografia" em seguida)
+//   fotografia    -> (0083) fotografia nova da base (Atlas da base atual + retrato do ADVBOX), montada no banco
 //   publicacoes   -> GET /publications (recebidas nos últimos N dias) -> varredura completa + double check Webjur × ADVBOX
 //   processos     -> GET /lawsuits (todos) -> advbox_processos; {enviar_cadastro: true} manda ao cadastro de processos no Atlas
 //   andamentos    -> GET /last_movements (últimos N dias) -> advbox_andamentos
@@ -27,7 +28,9 @@ const CORS = {
 const resp = (status: number, corpo: unknown) =>
   new Response(JSON.stringify(corpo), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
-const BLOCO_BASE = 500;   // linhas por parte da fotografia da base (0082)
+const BLOCO_BASE = 500;      // linhas por parte da fotografia da base (0082; banco sem a 0083)
+const BLOCO_CARGA = 2000;    // 0083: linhas por chamada de importacao_lote_carregar (só guarda, não processa)
+const BLOCO_RETRATO = 500;   // 0083: tarefas por chamada de advbox_tarefas_gravar (2.000 levavam de 9 a 14 s no banco real)
 
 class ErroAdvbox extends Error {
   constructor(public status: number, public code: string, msg: string, public extra: unknown = null) { super(msg); }
@@ -223,7 +226,7 @@ async function lerTarefas(token: string, cfg: any, gravarBase: boolean, inicio: 
   for (const p of [...porData.itens, ...concl.itens]) if (p && p.id != null) mapa.set(String(p.id), p);
   const posts = [...mapa.values()];
   if (posts.length === 0) throw new ErroAdvbox(422, 'sem_tarefas', 'O ADVBOX não devolveu nenhuma tarefa: o retrato anterior foi mantido.');
-  for (let i = 0; i < posts.length; i += 2000) await rpc(token, 'advbox_tarefas_gravar', { p_carimbo: carimbo, p_posts: posts.slice(i, i + 2000) });
+  for (let i = 0; i < posts.length; i += BLOCO_RETRATO) await rpc(token, 'advbox_tarefas_gravar', { p_carimbo: carimbo, p_posts: posts.slice(i, i + BLOCO_RETRATO) });
   const retrato = await rpc(token, 'advbox_tarefas_fechar', { p_carimbo: carimbo });
   const r: Record<string, unknown> = { lidas: posts.length, por_data: porData.total, concluidas_recentes: concl.total, retrato };
   // diferença dentro da tolerância: grava e avisa (antes descartava tudo)
@@ -236,34 +239,64 @@ async function lerTarefas(token: string, cfg: any, gravarBase: boolean, inicio: 
     + (faltas.some(d => d.estavel) ? 'Uma segunda leitura devolveu exatamente as mesmas tarefas: a diferença está no total informado pelo ADVBOX. ' : '')
     + 'As tarefas lidas foram gravadas.';
   r.diagnostico = diagnostico;
-  if (gravarBase && cfg.tarefas_na_base) r.base = await fotografia(token, carimbo);
+  // 0083: a fotografia da base é outra chamada (a leitura + o retrato já levam ~75 s dos 150 s da Edge Function)
+  if (gravarBase && cfg.tarefas_na_base) r.base_pendente = true;
   r.segundos = Math.round((Date.now() - inicio.getTime()) / 1000);
   return r;
 }
 
 // fotografia nova = linhas do Atlas da base atual + retrato do ADVBOX (a base atual é uma só)
-async function fotografia(token: string, carimbo: string) {
+async function fotografia(token: string) {
   const atlas = (await rpc(token, 'advbox_linhas_atlas_da_base', {})) ?? [];
   const adv = (await rpc(token, 'advbox_linhas_para_base', {})) ?? [];
-  const linhas = [...atlas, ...adv];
-  // 0082: só vira a base atual inteira (lote em montagem + fechamento que confere o total); blocos de 500
-  let lote: number | null = null; const res: any[] = [];
-  try { lote = await rpc(token, 'importacao_lote_abrir', { p_data_exportacao: carimbo, p_descricao: `ADVBOX (API) + Atlas — fotografia ${carimbo}` }); }
-  catch (e) { if ((e as ErroAdvbox).status !== 404) throw e; /* banco sem a 0082: como antes */ }
-  const emMontagem = lote !== null;
+  if (adv.length === 0) throw new ErroAdvbox(422, 'sem_retrato', 'Não há retrato do ADVBOX para levar à base: leia as tarefas primeiro.');
+  const linhas = [...atlas, ...adv]; const carimbo = new Date().toISOString();
+  const r = await montarFotografia(token, linhas, carimbo, `ADVBOX (API) + Atlas — fotografia ${carimbo}`, 'advbox', true);
+  return { ...r, linhas_atlas: atlas.length, linhas_advbox: adv.length };
+}
+
+// 0083 (27/12/2026): a fotografia é carregada no banco (só guardada) e importada lá, em chamadas curtas de
+// importacao_lote_processar (cada uma faz partes de 500 por até 4 s). Se o tempo desta função acabar antes, a rotina
+// controladoria_lotes_montagem (a cada minuto, no banco) termina e fecha. Até fechar, a base atual continua a anterior.
+// Banco sem a 0083: partes de 500 mandadas daqui (0082); sem a 0082: como antes.
+async function montarFotografia(token: string, linhas: any[], carimbo: string, descricao: string, prefixo: string, soConcluidas: boolean) {
+  let lote: number | null = null;
+  try { lote = await rpc(token, 'importacao_lote_abrir', { p_data_exportacao: carimbo, p_descricao: descricao }); }
+  catch (e) { if ((e as ErroAdvbox).status !== 404) throw e; }
+  if (lote !== null) {
+    let carregou = true;
+    try {
+      for (let i = 0; i < linhas.length; i += BLOCO_CARGA)
+        await rpc(token, 'importacao_lote_carregar', { p_lote: lote, p_inicio: i + 1, p_linhas: linhas.slice(i, i + BLOCO_CARGA), p_total: linhas.length });
+    } catch (e) { if ((e as ErroAdvbox).status !== 404) throw e; carregou = false; }
+    if (carregou) {
+      let r: any = null; let chamadas = 0;
+      do {
+        r = await rpc(token, 'importacao_lote_processar', { p_lote: lote, p_segundos: 4 }); chamadas++;
+        if (r?.ocupado) await dormir(2000);   // a rotina do banco está processando este lote agora
+      } while (!r?.final && Date.now() - inicioExecucao < Number(Deno.env.get('ADVBOX_LIMITE_MONTAGEM_MS') ?? '110000'));
+      return { lote_id: lote, linhas: linhas.length, partes: r?.partes, feitas: r?.feitas, chamadas, fotografia_inteira: true,
+               novas: r?.novas ?? 0, ja_conhecidas: r?.ja_conhecidas ?? 0, rejeitadas: r?.rejeitadas ?? 0,
+               concluida: !!r?.final, fechamento: r?.fechamento ?? null,
+               aviso: r?.final ? null : `Fotografia carregada; ${r?.feitas ?? 0} de ${r?.partes} partes importadas. O banco termina o resto sozinho `
+                 + 'em poucos minutos (rotina controladoria_lotes_montagem); até lá, a base atual continua a anterior.' };
+    }
+  }
+  // sem a 0083: partes mandadas daqui
+  const res: any[] = []; const emMontagem = lote !== null;
   for (let i = 0; i < linhas.length; i += BLOCO_BASE) {
     const bloco = linhas.slice(i, i + BLOCO_BASE), parte = i / BLOCO_BASE + 1;
     const r = await rpc(token, 'importar_arquivo', {
-      p_nome_arquivo: `ADVBOX (API) + Atlas — fotografia ${carimbo} (parte ${parte})`,
-      p_hash_arquivo: await sha256('advbox|' + carimbo + '|' + i + '|' + JSON.stringify(bloco)),
-      p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: true,
+      p_nome_arquivo: `${descricao} (parte ${parte})`,
+      p_hash_arquivo: await sha256(prefixo + '|' + carimbo + '|' + i + '|' + JSON.stringify(bloco)),
+      p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: soConcluidas,
     });
     if (r?.status !== 'concluida') throw new ErroAdvbox(500, 'importacao_falhou', `Parte ${parte}: ${r?.mensagem ?? r?.status}`
       + (emMontagem ? ' A base atual continua a anterior.' : ''), r);
     lote = r.lote_id; res.push(r);
   }
   const fechamento = emMontagem ? await rpc(token, 'importacao_lote_fechar', { p_lote: lote, p_linhas_esperadas: linhas.length }) : null;
-  return { lote_id: lote, partes: res.length, fotografia_inteira: emMontagem, fechamento, linhas_atlas: atlas.length, linhas_advbox: adv.length,
+  return { lote_id: lote, linhas: linhas.length, partes: res.length, feitas: res.length, fotografia_inteira: emMontagem, concluida: true, fechamento,
            novas: res.reduce((s, x) => s + (x.tarefas_novas ?? 0), 0), ja_conhecidas: res.reduce((s, x) => s + (x.tarefas_ja_conhecidas ?? 0), 0),
            rejeitadas: res.reduce((s, x) => s + (x.rejeitadas ?? 0), 0) };
 }
@@ -372,7 +405,12 @@ Deno.serve(async req => {
     if (agendada && !cfg.agendamentos_ativos) return resp(200, { ok: true, pulada: 'agendamentos do ADVBOX desligados (advbox_agendamentos_ativos)' });
     let r: any;
     if (acao === 'testar') r = await testar(token);
-    else if (acao === 'tarefas') r = await tarefas(token, cfg, !agendada);   // no agendamento, a fotografia é a das 18:30 (atlas-sync)
+    else if (acao === 'tarefas') r = await tarefas(token, cfg, !agendada);   // no agendamento, a fotografia é a das 16:40 (atlas-sync)
+    else if (acao === 'fotografia') {
+      if (agendada) throw new ErroAdvbox(400, 'acao_invalida', 'A fotografia agendada é a da atlas-sync (16:40).');
+      if (!cfg.tarefas_na_base) throw new ErroAdvbox(409, 'opcao_desligada', 'As tarefas do ADVBOX não entram na base (opção advbox_tarefas_na_base desligada).');
+      r = await fotografia(token);
+    }
     else if (acao === 'publicacoes') r = await publicacoes(token, cfg);
     else if (acao === 'processos') {
       r = await processos(token);

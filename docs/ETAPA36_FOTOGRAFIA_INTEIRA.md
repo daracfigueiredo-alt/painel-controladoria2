@@ -62,4 +62,4 @@ A função de comparação não mudou: o resultado é o mesmo, só mais rápido.
 | `tests/advbox/testar_leitura_tarefas.mjs`: vaga antes de ler, recusa sem ler, liberação no erro, banco sem a 0082, fotografia em partes de 500 e sem fechamento quando uma parte falha | 23 |
 | `tests/atlas/testar_edge.js`: sincronização em partes de 500, fechada e só então base atual | 27 |
 
-**Teste real:** ainda não feito.
+**Teste real (27/12/2026, controladoria):** a 0082 segurou a base (o lote 60 ficou em montagem e não virou base), mas a `advbox-sync` parou por tempo (150 s) na parte 7 de 13. Correção na Etapa 37 (`docs/ETAPA37_MONTAGEM_NO_BANCO.md`, 0083).

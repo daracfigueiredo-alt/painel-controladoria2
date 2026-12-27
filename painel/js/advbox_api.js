@@ -14,6 +14,7 @@
     processos:   { rotulo: 'Ler processos',               andamento: 'Lendo processos…', titulo: 'Processos e clientes' },
     andamentos:  { rotulo: 'Ler andamentos',              andamento: 'Lendo andamentos…', titulo: 'Andamentos' }
   };
+  const OUTRAS = { fotografia: 'Fotografia da base (Atlas + ADVBOX)' };   // 0083: chamada depois de "Ler tarefas"
   const SITUACAO = { aprovada: ['Aguardando envio', 'tag-neutra'], enviando: ['Enviando', 'tag-alerta'], criada: ['Criada no ADVBOX', 'tag-ok'],
     erro: ['Recusada pelo ADVBOX', 'tag-erro'], verificar: ['Sem resposta: conferir', 'tag-alerta'], cancelada: ['Cancelada', 'tag-neutra'] };
 
@@ -72,7 +73,7 @@
         item('Andamentos (7 dias)', num(painel.andamentos_7d)),
         item('Base atual', painel.base_atual ? `lote #${painel.base_atual.lote}: ${num(painel.base_atual.linhas_atlas)} do Atlas + ${num(painel.base_atual.linhas_advbox)} do ADVBOX` : 'sem base')));
     const erros = Object.entries(u).filter(([, x]) => !x.ok);
-    for (const [a, x] of erros) el.append(aviso('erro', `Última execução de "${(ACOES[a] || {}).titulo || a}" falhou em ${dataHora(x.em)}: ${x.erro || 'erro'}`));
+    for (const [a, x] of erros) el.append(aviso('erro', `Última execução de "${(ACOES[a] || {}).titulo || OUTRAS[a] || a}" falhou em ${dataHora(x.em)}: ${x.erro || 'erro'}`));
     if (!painel.settings_lido_em) el.append(aviso('info', 'Primeiro passo: guarde o token no Supabase (segredo ADVBOX_API_TOKEN da função advbox-sync) e clique em "Testar conexão".'));
   }
 
@@ -95,7 +96,13 @@
       const rot = bt.textContent; bt.disabled = true; bt.textContent = (ACOES[corpo.acao] || {}).andamento || 'Lendo…'; saida.textContent = ''; msg.acoes = null;
       try {
         const r = await chamar(corpo);
-        msg.acoes = aviso('ok', resumo(corpo, r));
+        // 0083: a fotografia da base é outra chamada (leitura e base juntas passavam dos 150 s da Edge Function)
+        if (corpo.acao === 'tarefas' && r.base_pendente) {
+          bt.textContent = 'Atualizando a base…';
+          try { r.base = await chamar({ acao: 'fotografia' }); }
+          catch (e) { r.erro_base = e.message; }
+        }
+        msg.acoes = aviso(r.erro_base ? 'erro' : 'ok', resumo(corpo, r));
       } catch (e) { msg.acoes = aviso('erro', 'ADVBOX: ' + e.message); }
       bt.disabled = false; bt.textContent = rot;
       await recarregar();
@@ -105,8 +112,11 @@
     switch (corpo.acao) {
       case 'testar': return `Conectado ao ADVBOX: ${num(r.usuarios)} usuários e ${num(r.tipos_de_tarefa)} tipos de tarefa. ${num(r.colaboradores_ligados)} usuário(s) ligado(s) a colaboradores pelo nome.`;
       case 'tarefas': return `${num(r.lidas)} tarefas lidas em ${r.segundos} s (${num(r.retrato.pendentes)} pendentes, ${num(r.retrato.concluidas)} concluídas, ${num(r.retrato.sem_responsavel)} sem responsável). ` +
-        (r.base ? `Base atualizada: lote #${r.base.lote_id}, ${num(r.base.linhas_atlas)} do Atlas + ${num(r.base.linhas_advbox)} do ADVBOX; ${num(r.base.novas)} novas, ${num(r.base.rejeitadas)} rejeitadas.`
-                : 'As tarefas ainda NÃO entram na base (opção desligada abaixo).') +
+        (r.erro_base ? `As tarefas foram lidas, mas a base NÃO foi atualizada: ${r.erro_base} A base atual continua a anterior.`
+          : r.base && r.base.concluida === false ? `Base em atualização: lote #${r.base.lote_id} (${num(r.base.linhas_atlas)} do Atlas + ${num(r.base.linhas_advbox)} do ADVBOX), `
+              + `${num(r.base.feitas)} de ${num(r.base.partes)} partes importadas; o banco termina o resto em poucos minutos. Até lá, vale a base anterior.`
+          : r.base ? `Base atualizada: lote #${r.base.lote_id}, ${num(r.base.linhas_atlas)} do Atlas + ${num(r.base.linhas_advbox)} do ADVBOX; ${num(r.base.novas)} novas, ${num(r.base.rejeitadas)} rejeitadas.`
+          : 'As tarefas ainda NÃO entram na base (opção desligada abaixo).') +
         (r.leitura ? ` Leitura: ${num(r.leitura.total_api)} informadas pelo ADVBOX, ${num(r.leitura.unicos)} únicas recebidas` +
           (r.leitura.repetidos ? `, ${num(r.leitura.repetidos)} repetidas descartadas` : '') + '.' : '') +
         (r.aviso ? ' Atenção: ' + r.aviso : '');

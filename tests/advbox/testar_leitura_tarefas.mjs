@@ -32,9 +32,9 @@ await import(pathToFileURL(tmp).href);
 
 const res = []; const check = (n, e, o) => res.push([n, String(e), String(o), String(e) === String(o) ? 'OK' : 'FALHA']);
 const ids = (de, n) => Array.from({ length: n }, (_, i) => ({ id: de + i, title: 'tarefa fictícia ' + (de + i) }));
-async function lerTarefas() {
+async function lerTarefas(acao = 'tarefas') {
   banco.length = 0;
-  const r = await handler(new Request('https://f/advbox-sync', { method: 'POST', headers: { Authorization: 'Bearer usuario', 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'tarefas' }) }));
+  const r = await handler(new Request('https://f/advbox-sync', { method: 'POST', headers: { Authorization: 'Bearer usuario', 'Content-Type': 'application/json' }, body: JSON.stringify({ acao }) }));
   return { status: r.status, j: await r.json(), gravadas: banco.filter(b => b.nome === 'advbox_tarefas_gravar').reduce((s, b) => s + b.args.p_posts.length, 0),
            exec: banco.find(b => b.nome === 'advbox_registrar_execucao')?.args };
 }
@@ -129,21 +129,53 @@ bancoExtra = { advbox_leitura_iniciar: () => [404, { message: 'Could not find th
 cenario = simples; x = await lerTarefas();
 check('K) banco sem a 0082: lê e grava como antes', '200|760', `${x.status}|${x.gravadas}`);
 
-// L) fotografia pelo painel (tarefas na base): lote em montagem, partes de 500, fechamento com o total
+// L) 0083: com as tarefas na base, "tarefas" só lê e grava o retrato (em partes de 500) e responde base_pendente;
+//    a fotografia é a ação "fotografia", noutra chamada (as duas juntas passaram dos 150 s em 27/12/2026)
 const linhasBase = n => Array.from({ length: n }, (_, i) => ({ Data: '01/01/2027', _advbox_id: String(i + 1) }));
-bancoExtra = {
-  advbox_conferir_acesso: () => [200, { hoje: '2026-12-18', tarefas_desde: '2026-06-01', concluidas_dias: 90, tarefas_na_base: true, agendamentos_ativos: false }],
-  advbox_linhas_atlas_da_base: () => [200, linhasBase(563)], advbox_linhas_para_base: () => [200, linhasBase(1437)],
-  importacao_lote_abrir: () => [200, 77], importar_arquivo: a => [200, { status: 'concluida', lote_id: a.p_lote_id, tarefas_novas: 0 }],
-  importacao_lote_fechar: a => [200, { lote_id: a.p_lote, linhas: a.p_linhas_esperadas, partes: 4 }],
-};
+const naBase = { advbox_conferir_acesso: () => [200, { hoje: '2026-12-18', tarefas_desde: '2026-06-01', concluidas_dias: 90, tarefas_na_base: true, agendamentos_ativos: false }],
+  advbox_linhas_atlas_da_base: () => [200, linhasBase(563)], advbox_linhas_para_base: () => [200, linhasBase(5700)] };
+bancoExtra = { ...naBase };
 cenario = simples; x = await lerTarefas();
+const grav = banco.filter(b => b.nome === 'advbox_tarefas_gravar');
+check('L) "tarefas" com a base ligada: grava o retrato em partes de 500, não monta a base, responde base_pendente', '200|2|500|0|true',
+  `${x.status}|${grav.length}|${Math.max(...grav.map(g => g.args.p_posts.length))}|${banco.filter(b => /importacao_lote|importar_arquivo|linhas_para_base/.test(b.nome)).length}|${x.j.base_pendente}`);
+
+// M) "fotografia": carrega no banco (até 2.000 por chamada, posições certas) e processa até o fim
+let proc = 0;
+bancoExtra = { ...naBase, importacao_lote_abrir: () => [200, 77], importacao_lote_carregar: a => [200, { carregadas: a.p_inicio + a.p_linhas.length - 1 }],
+  importacao_lote_processar: a => { proc++; return [200, proc < 4 ? { lote_id: 77, partes: 13, feitas: proc * 4, final: false } : { lote_id: 77, partes: 13, feitas: 13, final: true, novas: 5, rejeitadas: 0, fechamento: { lote_id: 77 } }]; } };
+x = await lerTarefas('fotografia');
+const carg = banco.filter(b => b.nome === 'importacao_lote_carregar');
+check('M) fotografia: 4 cargas de até 2.000 (1, 2001, 4001, 6001; total 6.263), sem importar_arquivo daqui', '4|1,2001,4001,6001|6263|2000|0',
+  `${carg.length}|${carg.map(c => c.args.p_inicio).join(',')}|${carg[0].args.p_total}|${Math.max(...carg.map(c => c.args.p_linhas.length))}|${banco.filter(b => b.nome === 'importar_arquivo').length}`);
+check('M) processa em chamadas curtas até o fim e devolve o lote fechado', '200|4|4|true|77|5|563|5700',
+  `${x.status}|${proc}|${x.j.chamadas}|${x.j.concluida}|${x.j.fechamento.lote_id}|${x.j.novas}|${x.j.linhas_atlas}|${x.j.linhas_advbox}`);
+check('M) a execução registrada é a da fotografia', 'fotografia|true', `${x.exec.p_acao}|${x.exec.p_ok}`);
+
+// N) tempo da função acabando: para de chamar o processamento e avisa que o banco termina sozinho
+env.ADVBOX_LIMITE_MONTAGEM_MS = '0';
+proc = 0; x = await lerTarefas('fotografia');
+check('N) sem tempo: uma chamada de processar, resposta ok com aviso (o banco termina, a base anterior vale até lá)', '200|1|false|true',
+  `${x.status}|${proc}|${x.j.concluida}|${/O banco termina o resto sozinho/.test(x.j.aviso)}`);
+
+// O) banco sem a 0083 (carregar dá 404): partes de 500 mandadas daqui, no mesmo lote, e fechamento com o total
+bancoExtra = { ...naBase, importacao_lote_abrir: () => [200, 77], importacao_lote_carregar: () => [404, { message: 'Could not find the function' }],
+  importar_arquivo: a => [200, { status: 'concluida', lote_id: a.p_lote_id, tarefas_novas: 0 }],
+  importacao_lote_fechar: a => [200, { lote_id: a.p_lote, linhas: a.p_linhas_esperadas }] };
+x = await lerTarefas('fotografia');
 const partes = banco.filter(b => b.nome === 'importar_arquivo');
-check('L) fotografia: abre o lote, 4 partes de até 500 no mesmo lote, fecha com 2.000 linhas', '200|4|500|true|2000|true',
-  `${x.status}|${partes.length}|${Math.max(...partes.map(p => p.args.p_linhas.length))}|${partes.every(p => p.args.p_lote_id === 77)}|${banco.find(b => b.nome === 'importacao_lote_fechar').args.p_linhas_esperadas}|${x.j.base.fotografia_inteira}`);
+check('O) banco sem a 0083: 13 partes de até 500 no mesmo lote e fecha com 6.263', '200|13|500|true|6263',
+  `${x.status}|${partes.length}|${Math.max(...partes.map(p => p.args.p_linhas.length))}|${partes.every(p => p.args.p_lote_id === 77)}|${banco.find(b => b.nome === 'importacao_lote_fechar').args.p_linhas_esperadas}`);
 bancoExtra.importar_arquivo = a => a.p_nome_arquivo.includes('parte 3') ? [500, { message: 'canceling statement due to statement timeout' }] : [200, { status: 'concluida', lote_id: a.p_lote_id }];
-x = await lerTarefas();
-check('L) parte 3 falha: não fecha o lote (a base atual continua a anterior)', 'true|0', `${x.status >= 400}|${banco.filter(b => b.nome === 'importacao_lote_fechar').length}`);
+x = await lerTarefas('fotografia');
+check('O) parte 3 falha: não fecha o lote (a base atual continua a anterior)', 'true|0', `${x.status >= 400}|${banco.filter(b => b.nome === 'importacao_lote_fechar').length}`);
+env.ADVBOX_LIMITE_MONTAGEM_MS = undefined;
+
+// P) fotografia sem a opção ligada, ou sem retrato: recusada sem abrir lote
+bancoExtra = {}; x = await lerTarefas('fotografia');
+check('P) opção desligada: recusada, nenhum lote aberto', 'true|0', `${x.status >= 400}|${banco.filter(b => b.nome === 'importacao_lote_abrir').length}`);
+bancoExtra = { ...naBase, advbox_linhas_para_base: () => [200, []] }; x = await lerTarefas('fotografia');
+check('P) sem retrato do ADVBOX: recusada, nenhum lote aberto', 'true|0', `${x.status >= 400}|${banco.filter(b => b.nome === 'importacao_lote_abrir').length}`);
 bancoExtra = {};
 
 for (const [n, e, o, s] of res) console.log(`[${s}] ${n}` + (s === 'OK' ? '' : `\n    esperado: ${e}\n    obtido:   ${o}`));
