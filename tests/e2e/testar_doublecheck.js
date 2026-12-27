@@ -5,6 +5,12 @@
 const { chromium } = require('playwright');
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+// menu recolhível (27/12/2026): abre o grupo do item antes de clicar, como a pessoa faz
+const clicarMenu = async (page, texto) => {
+  const a = page.locator(`#menu a:has-text("${texto}")`).first();
+  if (!(await a.isVisible())) await page.locator('#menu .menu-grupo', { has: page.locator(`a:has-text("${texto}")`) }).first().locator('.menu-grupo-titulo').click();
+  await a.click();
+};
 const DB = 'ctrl_e2e_dc', PORTA = 8792, BASE = `http://127.0.0.1:${PORTA}/painel/`;
 const RAIZ = path.join(__dirname, '..', '..'), FX = path.join(RAIZ, 'tests', 'webjur', 'fixtures');
 const SAIDA = path.join(__dirname, 'out'); fs.mkdirSync(SAIDA, { recursive: true });
@@ -46,7 +52,7 @@ let srv = null; process.on('exit', () => { if (srv) srv.kill(); });
   const esperarLista = () => page.waitForFunction(() => document.querySelector('#dc-total'));
 
   await entrar('admin.teste@exemplo.invalid', 'senha-admin-teste');
-  await page.click('#menu a:has-text("Double check ADVBOX")');
+  await clicarMenu(page, 'Double check ADVBOX');
   await page.waitForSelector('#conteudo h1:text-is("Double check ADVBOX")');
   await page.fill('#dc-ini', '2026-10-05'); await page.dispatchEvent('#dc-ini', 'change');
   await page.fill('#dc-fim', '2026-10-07'); await page.dispatchEvent('#dc-fim', 'change');
@@ -94,7 +100,7 @@ let srv = null; process.on('exit', () => { if (srv) srv.kill(); });
   await page.click('#btn-sair'); await page.waitForSelector('#tela-login:not([hidden])');
   await entrar('colab.teste@exemplo.invalid', 'senha-colab-teste');
   const temMenu = await page.locator('#menu a:has-text("Double check ADVBOX")').count();
-  if (temMenu) { await page.click('#menu a:has-text("Double check ADVBOX")'); await page.waitForTimeout(300); }
+  if (temMenu) { await clicarMenu(page, 'Double check ADVBOX'); await page.waitForTimeout(300); }
   check('Colaborador: área restrita', 'true', !temMenu || /restrita ao administrador/.test(await page.textContent('#conteudo')));
   check('Sem erros de console', '', erros.filter(e => !/400|Bad Request/.test(e)).join(' | '));
   check('Respostas HTTP de erro: só a recusa esperada (nota curta)', 'true', http.every(x => /double_check_manual/.test(x)) && http.length === 1);

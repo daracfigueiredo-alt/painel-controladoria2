@@ -186,7 +186,7 @@ wb.save(sys.argv[1])`, arq]);
 
   // ---- peticionador: nem vê o menu; o link direto cai na área padrão
   p = await abrir(PETIC, 'financeiro');
-  await p.locator('#menu a').first().waitFor();
+  await p.locator('#menu .menu-grupo-titulo').first().waitFor();   // menu recolhível: os itens começam escondidos
   await p.waitForTimeout(300);
   check('Peticionador não vê o grupo Financeiro', 0, await p.locator('#menu', { hasText: 'Financeiro' }).count());
   check('Link direto não abre a área', 'minha-pauta', await p.evaluate(() => location.hash.replace('#/', '')));

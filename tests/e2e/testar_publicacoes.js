@@ -6,6 +6,12 @@ const { chromium } = require('playwright');
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+// menu recolhível (27/12/2026): abre o grupo do item antes de clicar, como a pessoa faz
+const clicarMenu = async (page, texto) => {
+  const a = page.locator(`#menu a:has-text("${texto}")`).first();
+  if (!(await a.isVisible())) await page.locator('#menu .menu-grupo', { has: page.locator(`a:has-text("${texto}")`) }).first().locator('.menu-grupo-titulo').click();
+  await a.click();
+};
 
 const DB = 'ctrl_e2e_pub', PORTA = 8791, BASE = `http://127.0.0.1:${PORTA}/painel/`;
 const RAIZ = path.join(__dirname, '..', '..'), FX = path.join(RAIZ, 'tests', 'webjur', 'fixtures');
@@ -40,7 +46,7 @@ process.on('exit', () => { if (srv) srv.kill(); });
     await page.goto(BASE); await page.fill('#login-email', email); await page.fill('#login-senha', senha); await page.click('#btn-entrar');
     await page.waitForSelector('#tela-app:not([hidden])');
   }
-  const abrirArea = async () => { await page.click('#menu a:has-text("Publicações Webjur")'); await page.waitForSelector('#conteudo h1:text-is("Publicações Webjur")'); };
+  const abrirArea = async () => { await clicarMenu(page, 'Publicações Webjur'); await page.waitForSelector('#conteudo h1:text-is("Publicações Webjur")'); };
   const totalTela = async () => { await page.waitForSelector('#pub-total'); return page.textContent('#pub-total'); };
   const esperarLista = async () => { await page.waitForFunction(() => document.querySelector('#pub-lista-corpo') && !/Carregando/.test(document.querySelector('#pub-lista-corpo').textContent)); };
 
@@ -147,7 +153,7 @@ process.on('exit', () => { if (srv) srv.kill(); });
   await page.click('#btn-sair'); await page.waitForSelector('#tela-login:not([hidden])');
   await entrar('colab.teste@exemplo.invalid', 'senha-colab-teste');
   const temMenu = await page.locator('#menu a:has-text("Publicações Webjur")').count();
-  if (temMenu) { await page.click('#menu a:has-text("Publicações Webjur")'); await page.waitForTimeout(300); }
+  if (temMenu) { await clicarMenu(page, 'Publicações Webjur'); await page.waitForTimeout(300); }
   check('Colaborador: área restrita (sem dados de publicações)', 'true',
     !temMenu || /restrita ao administrador/.test(await page.textContent('#conteudo')));
 

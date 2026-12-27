@@ -5,6 +5,12 @@
 const { chromium } = require('playwright');
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+// menu recolhível (27/12/2026): abre o grupo do item antes de clicar, como a pessoa faz
+const clicarMenu = async (page, texto) => {
+  const a = page.locator(`#menu a:has-text("${texto}")`).first();
+  if (!(await a.isVisible())) await page.locator('#menu .menu-grupo', { has: page.locator(`a:has-text("${texto}")`) }).first().locator('.menu-grupo-titulo').click();
+  await a.click();
+};
 const DB = 'ctrl_e2e_au', PORTA = 8794, BASE = `http://127.0.0.1:${PORTA}/painel/`;
 const RAIZ = path.join(__dirname, '..', '..'), FX = path.join(RAIZ, 'tests', 'webjur', 'fixtures');
 const SAIDA = path.join(__dirname, 'out'); fs.mkdirSync(SAIDA, { recursive: true });
@@ -49,7 +55,7 @@ let srv = null; process.on('exit', () => { if (srv) srv.kill(); });
 
   await entrar('admin.teste@exemplo.invalid', 'senha-admin-teste');
   // ---------------------------------------------------------------- área 11: configurações
-  await page.click('#menu a:has-text("Configurações administrativas")');
+  await clicarMenu(page, 'Configurações administrativas');
   await page.waitForSelector('#cf-param-resumo');
   check('Configurações: parâmetros provisórios aparecem primeiro, marcados', 'Provisório', (await page.textContent('#cf-param tbody tr:first-child td:first-child')).trim());
   await page.waitForSelector('#cf-usuarios table');
@@ -83,7 +89,7 @@ let srv = null; process.on('exit', () => { if (srv) srv.kill(); });
   await page.waitForFunction(() => !/Recesso fictício de teste/.test(document.querySelector('#cf-cal table').textContent));
   check('Calendário: dia incluído e removido pelo painel', '0', comoAdmin("select count(*) from calendario_dias_nao_uteis where descricao='Recesso fictício de teste'"));
   // ---------------------------------------------------------------- área 10: histórico
-  await page.click('#menu a:has-text("Histórico de auditoria")');
+  await clicarMenu(page, 'Histórico de auditoria');
   await page.waitForSelector('#au-total');
   const txt = await page.textContent('#au-resultado');
   check('Histórico mostra as alterações feitas agora (parâmetro com motivo, calendário)', 'true',

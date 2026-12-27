@@ -96,6 +96,36 @@ process.on('exit', () => { if (srv) srv.kill(); });
   check('Importação do Excel (ADVBOX) abre pelo menu', 'Importação do Excel', await page.textContent('#conteudo h1'));
   check('Importação do Excel fica no grupo ADVBOX', 'true', await page.locator('#menu .menu-grupo[aria-labelledby="menu-g-advbox"] a[href="#/importacao"]').count() === 1);
   check('Sincronização do Atlas fica no grupo Atlas', 'true', await page.locator('#menu .menu-grupo[aria-labelledby="menu-g-atlas"] a[href="#/atlas"]').count() === 1);
+  // menu recolhível (27/12/2026): todos fechados ao abrir; um aberto por vez; trocar de tela não abre nem fecha
+  const abertos = () => page.$$eval('#menu .menu-grupo-titulo[aria-expanded="true"]', b => b.map(x => x.textContent).join('|'));
+  const visiveis = () => page.$$eval('#menu .menu-grupo', gs => gs.filter(g => !g.querySelector('ul').hidden && g.querySelector('ul').offsetParent !== null).map(g => g.dataset.grupo).join('|'));
+  check('Menu: todos os grupos começam fechados, inclusive o da tela atual', '||0',
+    `${await abertos()}|${await visiveis()}|${await page.locator('#menu a:visible').count()}`);
+  check('Menu: grupo da tela atual fechado e destacado em dourado', 'advbox|true',
+    `${await page.getAttribute('#menu .menu-grupo-atual', 'data-grupo')}|${await page.$eval('#menu .menu-grupo-atual .menu-grupo-titulo', e => getComputedStyle(e).boxShadow.includes('inset'))}`);
+  await page.click('#menu-g-atlas');
+  check('Menu: clicar no título abre o grupo', 'Atlas Gestor|atlas', `${await abertos()}|${await visiveis()}`);
+  await page.click('#menu-g-geral');
+  check('Menu: abrir outro fecha o anterior (só um por vez)', 'Acompanhamento|geral', `${await abertos()}|${await visiveis()}`);
+  await page.click('#menu a[href="#/visao-geral"]'); await page.waitForSelector('#conteudo h1:text-is("Visão geral")');
+  check('Menu: trocar de tela não abre nem fecha (continua como estava)', 'Acompanhamento|geral|geral',
+    `${await abertos()}|${await visiveis()}|${await page.getAttribute('#menu .menu-grupo-atual', 'data-grupo')}`);
+  await page.click('#menu-g-geral');
+  check('Menu: clicar de novo fecha', '|', `${await abertos()}|${await visiveis()}`);
+  await page.focus('#menu-g-admin'); await page.keyboard.press('Enter');
+  check('Menu: abre pelo teclado (botão com aria-expanded e aria-controls)', 'Administração|menu-l-admin',
+    `${await abertos()}|${await page.getAttribute('#menu-g-admin', 'aria-controls')}`);
+  await page.keyboard.press('Enter');
+  await page.setViewportSize({ width: 400, height: 800 });
+  check('Menu no celular: títulos à vista e listas fechadas', 'true|0',
+    `${await page.locator('#menu .menu-grupo-titulo:visible').count() >= 5}|${await page.locator('#menu a:visible').count()}`);
+  await page.click('#menu-g-atlas');
+  check('Menu no celular: o grupo aberto mostra os itens em linha', 'flex|true',
+    `${await page.$eval('#menu-l-atlas', e => getComputedStyle(e).display)}|${await page.locator('#menu-l-atlas a:visible').count() > 0}`);
+  await tela('02b_menu_celular');
+  await page.click('#menu-g-atlas');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto(BASE + '#/importacao'); await page.waitForSelector('#imp-nova h2');
   check('Base vazia informada', 'true', /Nenhuma importação concluída/.test(await page.textContent('#imp-base')));
   check('Opção "complementar" desabilitada sem base', 'true', await page.isDisabled('input[name=modo][value=complementar]'));
   await tela('02_admin_inicio');

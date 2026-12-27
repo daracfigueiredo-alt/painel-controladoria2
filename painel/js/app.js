@@ -105,8 +105,19 @@
     navegar();
   }
 
+  // Menu recolhível (27/12/2026): todos começam fechados; só um grupo aberto por vez
+  let grupoAberto = null;
+  function alternarGrupo(id) {
+    grupoAberto = grupoAberto === id ? null : id;
+    $('menu').querySelectorAll('.menu-grupo').forEach(g => {
+      const aberto = g.dataset.grupo === grupoAberto;
+      g.querySelector('.menu-grupo-titulo').setAttribute('aria-expanded', String(aberto));
+      g.querySelector('ul').hidden = !aberto;
+    });
+  }
   function desenharMenu() {
     const atual = (location.hash || '').replace('#/', '');
+    const areaAtual = AREAS.find(a => a.id === atual);
     const menu = $('menu'); menu.textContent = '';
     const item = a => {
       const disponivel = !!a.abrir && pode(a);
@@ -121,9 +132,14 @@
       .filter(g => g.areas.length)
       .map(g => ({ ...g, algum: g.areas.some(a => a.abrir && pode(a)) }));
     const ordem = [...grupos.filter(g => g.algum), ...grupos.filter(g => !g.algum)];
-    menu.append(...ordem.map(g => h('div', { class: 'menu-grupo' + (g.algum ? '' : ' menu-grupo-restrito'), role: 'group', 'aria-labelledby': 'menu-g-' + g.id },
-      h('p', { class: 'menu-grupo-titulo', id: 'menu-g-' + g.id }, g.nome),
-      h('ul', {}, g.areas.map(item)))));
+    menu.append(...ordem.map(g => {
+      const aberto = g.id === grupoAberto;
+      return h('div', { class: 'menu-grupo' + (g.algum ? '' : ' menu-grupo-restrito') + (areaAtual && areaAtual.grupo === g.id ? ' menu-grupo-atual' : ''),
+        role: 'group', 'aria-labelledby': 'menu-g-' + g.id, dataset: { grupo: g.id } },
+        h('button', { type: 'button', class: 'menu-grupo-titulo', id: 'menu-g-' + g.id, 'aria-expanded': String(aberto),
+          'aria-controls': 'menu-l-' + g.id, onclick: () => alternarGrupo(g.id) }, g.nome),
+        h('ul', { id: 'menu-l-' + g.id, hidden: !aberto }, g.areas.map(item)));
+    }));
   }
 
   function navegar() {

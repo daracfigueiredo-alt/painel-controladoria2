@@ -5,6 +5,12 @@
 const { chromium } = require('playwright');
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
+// menu recolhível (27/12/2026): abre o grupo do item antes de clicar, como a pessoa faz
+const clicarMenu = async (page, texto) => {
+  const a = page.locator(`#menu a:has-text("${texto}")`).first();
+  if (!(await a.isVisible())) await page.locator('#menu .menu-grupo', { has: page.locator(`a:has-text("${texto}")`) }).first().locator('.menu-grupo-titulo').click();
+  await a.click();
+};
 const DB = 'ctrl_e2e_an', PORTA = 8793, BASE = `http://127.0.0.1:${PORTA}/painel/`;
 const RAIZ = path.join(__dirname, '..', '..'), FX = path.join(RAIZ, 'tests', 'webjur', 'fixtures');
 const SAIDA = path.join(__dirname, 'out'); fs.mkdirSync(SAIDA, { recursive: true });
@@ -51,7 +57,7 @@ let srv = null; process.on('exit', () => { if (srv) srv.kill(); });
   const prep = n("select count(*) from tarefas_analise where status='preparada'");
   check('Base: double check preparou tarefas de análise', 'true', prep >= 2);
   await entrar('admin.teste@exemplo.invalid', 'senha-admin-teste');
-  await page.click('#menu a:has-text("Tarefas de análise pendentes")');
+  await clicarMenu(page, 'Tarefas de análise pendentes');
   await page.waitForSelector('#an-contagem');
   check('Área abre e lista as preparadas', 'true', new RegExp(`Preparada — aguarda aprovação: ${prep}`).test(await page.textContent('#an-contagem')));
   check('Aviso da mudança de etapa (NEGOCIAÇÃO / ANÁLISE DO CASO) visível', 'true', /NEGOCIAÇÃO \/ ANÁLISE DO CASO/.test(await page.textContent('#conteudo')));
