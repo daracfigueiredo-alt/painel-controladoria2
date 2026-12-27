@@ -36,6 +36,8 @@ const CORS = {
 const resp = (status: number, corpo: unknown) =>
   new Response(JSON.stringify(corpo), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
+const BLOCO_BASE = 500;   // linhas por parte da fotografia da base (0082)
+
 class ErroAtlas extends Error {
   constructor(public status: number, public code: string, msg: string, public extra: unknown = null) { super(msg); }
 }
@@ -176,16 +178,24 @@ async function sincronizar(token: string) {
   try { linhasAdvbox = (await rpc(token, 'advbox_linhas_para_base', {})) ?? []; } catch { /* sem 0072 */ }
   linhas.push(...linhasAdvbox);
   const carimbo = inicio.toISOString();
+  // 0082 (27/12/2026): a fotografia só vira a base atual inteira. O lote nasce "em montagem", as partes entram nele
+  // e o fechamento confere o total de linhas; se uma parte falhar, a base continua a anterior. Blocos de 500
+  // (antes 1.000: a parte 2 estourou o tempo limite e o lote 59 ficou pela metade como base atual).
   let lote: number | null = null; const resultados: any[] = [];
-  for (const [i, bloco] of emBlocos(linhas, 1000).entries()) {
+  try { lote = await rpc(token, 'importacao_lote_abrir', { p_data_exportacao: carimbo, p_descricao: `Atlas — sincronização ${carimbo}` }); }
+  catch (e) { if ((e as ErroAtlas).status !== 404) throw e; /* banco sem a 0082: como antes, lote aberto pela 1ª parte */ }
+  const emMontagem = lote !== null;
+  for (const [i, bloco] of emBlocos(linhas, BLOCO_BASE).entries()) {
     const nome = `Atlas — sincronização ${carimbo} (parte ${i + 1})`;
     const r = await rpc(token, 'importar_arquivo', {
       p_nome_arquivo: nome, p_hash_arquivo: await sha256(carimbo + '|' + i + '|' + JSON.stringify(bloco)),
       p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: false,
     });
-    if (r?.status !== 'concluida') throw new ErroAtlas(500, 'importacao_falhou', `Parte ${i + 1}: ${r?.mensagem ?? r?.status}`, r);
+    if (r?.status !== 'concluida') throw new ErroAtlas(500, 'importacao_falhou', `Parte ${i + 1}: ${r?.mensagem ?? r?.status}`
+      + (emMontagem ? ' A base atual continua a anterior.' : ''), r);
     lote = r.lote_id; resultados.push(r);
   }
+  const fechamento = emMontagem ? await rpc(token, 'importacao_lote_fechar', { p_lote: lote, p_linhas_esperadas: linhas.length }) : null;
   // 0058: tarefa "em andamento" no Atlas conta como início da tratativa (controladoria, 17/11/2026)
   const andamento = await rpc(token, 'atlas_registrar_em_andamento', { p_lote: lote });
   // 0061: etapas de workflow concluídas no Atlas (rede de segurança do ciclo de 10 minutos)
@@ -193,6 +203,7 @@ async function sincronizar(token: string) {
   try { wf = await rpc(token, 'wf_registrar_atlas', { p_itens: concluidas.map(t => ({ id: t.id, status: t.status })) }); } catch { /* sem 0061 */ }
   return {
     tarefas_advbox: linhasAdvbox.length,
+    partes: resultados.length, fotografia_inteira: emMontagem, fechamento,
     workflows_concluidas: wf?.concluidas ?? 0,
     inicios_por_andamento: andamento?.registrados ?? 0,
     lote_id: lote, tarefas: tarefas.length, abertas: abertas.length, concluidas_recentes: concluidas.length,

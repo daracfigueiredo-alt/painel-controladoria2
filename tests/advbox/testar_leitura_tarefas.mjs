@@ -9,11 +9,12 @@ fs.writeFileSync(tmp, mod.stripTypeScriptTypes(fonte, { mode: 'transform' }));
 let handler = null; const env = { ADVBOX_API_TOKEN: 'token-ficticio', ADVBOX_PAUSA_MS: '0', SUPABASE_URL: 'https://banco.local', SUPABASE_ANON_KEY: 'anon' };
 globalThis.Deno = { env: { get: k => env[k] }, serve: h => { handler = h; }, createHttpClient: () => ({ close() {} }) };
 
-let cenario = null; const banco = [];
+let cenario = null; const banco = []; let bancoExtra = {};
 globalThis.fetch = async (url, op = {}) => {
   const u = new URL(url);
   if (u.hostname === 'banco.local') {
     const nome = u.pathname.split('/').pop(); const args = JSON.parse(op.body || '{}'); banco.push({ nome, args });
+    if (bancoExtra[nome]) { const [st, corpo] = bancoExtra[nome](args); return new Response(JSON.stringify(corpo), { status: st }); }
     const r = { advbox_conferir_acesso: { hoje: '2026-12-18', tarefas_desde: '2026-06-01', concluidas_dias: 90, tarefas_na_base: false, agendamentos_ativos: false },
                 advbox_tarefas_fechar: { pendentes: 1, concluidas: 1, sem_responsavel: 0 } }[nome] ?? {};
     return new Response(JSON.stringify(r), { status: 200 });
@@ -98,6 +99,52 @@ check('F) leitura instável com 2,9% faltando: erro, nada gravado', '502|0', `${
 cenario = (limit, offset, concl) => concl ? { data: ids(100000, 4800).slice(offset, offset + 1000), totalCount: 5152 } : { data: offset === 0 ? ids(1, 760) : [], totalCount: 760 };
 x = await lerTarefas();
 check('G) estável, mas 6,8% faltando: erro 502', '502|lidos 4800 de 5152', `${x.status}|${(x.j.erro.match(/lidos \d+ de \d+/) || [''])[0]}`);
+
+// ---------------------------------------------------------------- 0082: uma leitura por vez e fotografia inteira
+const ordem = () => banco.map(b => b.nome).filter(n => /leitura|gravar|fechar|importacao_lote|importar_arquivo/.test(n));
+let lidasPosts = 0; const contar = c => (limit, offset, concl) => { lidasPosts++; return c(limit, offset, concl); };
+const simples = (limit, offset, concl) => concl ? { data: [], totalCount: 0 } : { data: offset === 0 ? ids(1, 760) : [], totalCount: 760 };
+
+// H) leitura certa: toma a vaga antes de ler o ADVBOX, grava e fecha com o mesmo carimbo, não precisa liberar
+cenario = simples; x = await lerTarefas();
+const ini = banco.find(b => b.nome === 'advbox_leitura_iniciar');
+check('H) toma a vaga antes de ler; grava e fecha com o mesmo carimbo; sem liberar', 'advbox_leitura_iniciar|advbox_tarefas_gravar|advbox_tarefas_fechar|true',
+  [...new Set(ordem())].join('|') + '|' + banco.filter(b => /gravar|fechar/.test(b.nome)).every(b => b.args.p_carimbo === ini.args.p_carimbo));
+
+// I) outra leitura em andamento: recusa logo, sem ler o ADVBOX e sem gravar nada
+bancoExtra = { advbox_leitura_iniciar: () => [400, { message: 'Outra leitura das tarefas do ADVBOX está em andamento (começou às 16:30). Espere ela terminar e tente de novo; nada foi gravado por esta.' }] };
+lidasPosts = 0; cenario = contar(simples); x = await lerTarefas();
+check('I) outra leitura em andamento: 409, mensagem do banco, nada lido nem gravado', '409|true|0|0',
+  `${x.status}|${/Outra leitura das tarefas do ADVBOX está em andamento/.test(x.j.erro)}|${lidasPosts}|${x.gravadas}`);
+
+// J) leitura que falha depois de tomar a vaga: libera a vaga com o próprio carimbo
+bancoExtra = {};
+cenario = (limit, offset, concl) => concl ? { data: [], totalCount: 0 } : { data: offset === 0 ? ids(1, 725) : [], totalCount: 1000 };
+x = await lerTarefas();
+const lib = banco.find(b => b.nome === 'advbox_leitura_liberar');
+check('J) erro na leitura: libera a vaga com o próprio carimbo', '502|true', `${x.status}|${!!lib && lib.args.p_carimbo === banco.find(b => b.nome === 'advbox_leitura_iniciar').args.p_carimbo}`);
+
+// K) banco sem a 0082 (função não existe, 404): lê como antes
+bancoExtra = { advbox_leitura_iniciar: () => [404, { message: 'Could not find the function' }] };
+cenario = simples; x = await lerTarefas();
+check('K) banco sem a 0082: lê e grava como antes', '200|760', `${x.status}|${x.gravadas}`);
+
+// L) fotografia pelo painel (tarefas na base): lote em montagem, partes de 500, fechamento com o total
+const linhasBase = n => Array.from({ length: n }, (_, i) => ({ Data: '01/01/2027', _advbox_id: String(i + 1) }));
+bancoExtra = {
+  advbox_conferir_acesso: () => [200, { hoje: '2026-12-18', tarefas_desde: '2026-06-01', concluidas_dias: 90, tarefas_na_base: true, agendamentos_ativos: false }],
+  advbox_linhas_atlas_da_base: () => [200, linhasBase(563)], advbox_linhas_para_base: () => [200, linhasBase(1437)],
+  importacao_lote_abrir: () => [200, 77], importar_arquivo: a => [200, { status: 'concluida', lote_id: a.p_lote_id, tarefas_novas: 0 }],
+  importacao_lote_fechar: a => [200, { lote_id: a.p_lote, linhas: a.p_linhas_esperadas, partes: 4 }],
+};
+cenario = simples; x = await lerTarefas();
+const partes = banco.filter(b => b.nome === 'importar_arquivo');
+check('L) fotografia: abre o lote, 4 partes de até 500 no mesmo lote, fecha com 2.000 linhas', '200|4|500|true|2000|true',
+  `${x.status}|${partes.length}|${Math.max(...partes.map(p => p.args.p_linhas.length))}|${partes.every(p => p.args.p_lote_id === 77)}|${banco.find(b => b.nome === 'importacao_lote_fechar').args.p_linhas_esperadas}|${x.j.base.fotografia_inteira}`);
+bancoExtra.importar_arquivo = a => a.p_nome_arquivo.includes('parte 3') ? [500, { message: 'canceling statement due to statement timeout' }] : [200, { status: 'concluida', lote_id: a.p_lote_id }];
+x = await lerTarefas();
+check('L) parte 3 falha: não fecha o lote (a base atual continua a anterior)', 'true|0', `${x.status >= 400}|${banco.filter(b => b.nome === 'importacao_lote_fechar').length}`);
+bancoExtra = {};
 
 for (const [n, e, o, s] of res) console.log(`[${s}] ${n}` + (s === 'OK' ? '' : `\n    esperado: ${e}\n    obtido:   ${o}`));
 const falhas = res.filter(r => r[3] !== 'OK').length; console.log(`\n${res.length - falhas}/${res.length} verificações OK`);

@@ -27,6 +27,8 @@ const CORS = {
 const resp = (status: number, corpo: unknown) =>
   new Response(JSON.stringify(corpo), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
+const BLOCO_BASE = 500;   // linhas por parte da fotografia da base (0082)
+
 class ErroAdvbox extends Error {
   constructor(public status: number, public code: string, msg: string, public extra: unknown = null) { super(msg); }
 }
@@ -188,8 +190,20 @@ async function testar(token: string) {
   return { ...r, etapas: (s.stages ?? []).length, tipos_de_processo: (s.lawsuit_types ?? []).length };
 }
 
+// 0082 (27/12/2026): uma leitura de tarefas por vez. Em 21/12/2026 duas leituras rodaram juntas e o fechamento de uma
+// apagou o que a outra tinha gravado. A vaga é tomada antes de ler o ADVBOX (outra leitura é recusada logo) e
+// liberada no fechamento; em erro, aqui. Banco sem a 0082 (404): segue como antes.
 async function tarefas(token: string, cfg: any, gravarBase: boolean) {
-  const inicio = new Date(); const hoje = cfg.hoje as string;
+  const inicio = new Date(); const carimbo = inicio.toISOString();
+  let vaga = false;
+  try { await rpc(token, 'advbox_leitura_iniciar', { p_carimbo: carimbo }); vaga = true; }
+  catch (e) { if ((e as ErroAdvbox).status !== 404) throw new ErroAdvbox(409, 'leitura_em_andamento', (e as Error).message); }
+  try { return await lerTarefas(token, cfg, gravarBase, inicio, carimbo); }
+  catch (e) { if (vaga) { try { await rpc(token, 'advbox_leitura_liberar', { p_carimbo: carimbo }); } catch { /* vence em 15 min */ } } throw e; }
+}
+
+async function lerTarefas(token: string, cfg: any, gravarBase: boolean, inicio: Date, carimbo: string) {
+  const hoje = cfg.hoje as string;
   // 1) pendentes e concluídas com data a partir de advbox_tarefas_desde (até 1 ano à frente).
   //    A API recusa intervalo maior que 1 ano (erro real de 01/12/2026, 19:27): lê em janelas de até 365 dias.
   const fim = somaDias(hoje, 365);
@@ -209,7 +223,6 @@ async function tarefas(token: string, cfg: any, gravarBase: boolean) {
   for (const p of [...porData.itens, ...concl.itens]) if (p && p.id != null) mapa.set(String(p.id), p);
   const posts = [...mapa.values()];
   if (posts.length === 0) throw new ErroAdvbox(422, 'sem_tarefas', 'O ADVBOX não devolveu nenhuma tarefa: o retrato anterior foi mantido.');
-  const carimbo = inicio.toISOString();
   for (let i = 0; i < posts.length; i += 2000) await rpc(token, 'advbox_tarefas_gravar', { p_carimbo: carimbo, p_posts: posts.slice(i, i + 2000) });
   const retrato = await rpc(token, 'advbox_tarefas_fechar', { p_carimbo: carimbo });
   const r: Record<string, unknown> = { lidas: posts.length, por_data: porData.total, concluidas_recentes: concl.total, retrato };
@@ -233,18 +246,24 @@ async function fotografia(token: string, carimbo: string) {
   const atlas = (await rpc(token, 'advbox_linhas_atlas_da_base', {})) ?? [];
   const adv = (await rpc(token, 'advbox_linhas_para_base', {})) ?? [];
   const linhas = [...atlas, ...adv];
+  // 0082: só vira a base atual inteira (lote em montagem + fechamento que confere o total); blocos de 500
   let lote: number | null = null; const res: any[] = [];
-  for (let i = 0; i < linhas.length; i += 1000) {
-    const bloco = linhas.slice(i, i + 1000);
+  try { lote = await rpc(token, 'importacao_lote_abrir', { p_data_exportacao: carimbo, p_descricao: `ADVBOX (API) + Atlas — fotografia ${carimbo}` }); }
+  catch (e) { if ((e as ErroAdvbox).status !== 404) throw e; /* banco sem a 0082: como antes */ }
+  const emMontagem = lote !== null;
+  for (let i = 0; i < linhas.length; i += BLOCO_BASE) {
+    const bloco = linhas.slice(i, i + BLOCO_BASE), parte = i / BLOCO_BASE + 1;
     const r = await rpc(token, 'importar_arquivo', {
-      p_nome_arquivo: `ADVBOX (API) + Atlas — fotografia ${carimbo} (parte ${i / 1000 + 1})`,
+      p_nome_arquivo: `ADVBOX (API) + Atlas — fotografia ${carimbo} (parte ${parte})`,
       p_hash_arquivo: await sha256('advbox|' + carimbo + '|' + i + '|' + JSON.stringify(bloco)),
       p_linhas: bloco, p_lote_id: lote, p_data_exportacao: carimbo, p_confirmar_lote_novo_so_concluidas: true,
     });
-    if (r?.status !== 'concluida') throw new ErroAdvbox(500, 'importacao_falhou', `Parte ${i / 1000 + 1}: ${r?.mensagem ?? r?.status}`, r);
+    if (r?.status !== 'concluida') throw new ErroAdvbox(500, 'importacao_falhou', `Parte ${parte}: ${r?.mensagem ?? r?.status}`
+      + (emMontagem ? ' A base atual continua a anterior.' : ''), r);
     lote = r.lote_id; res.push(r);
   }
-  return { lote_id: lote, linhas_atlas: atlas.length, linhas_advbox: adv.length,
+  const fechamento = emMontagem ? await rpc(token, 'importacao_lote_fechar', { p_lote: lote, p_linhas_esperadas: linhas.length }) : null;
+  return { lote_id: lote, partes: res.length, fotografia_inteira: emMontagem, fechamento, linhas_atlas: atlas.length, linhas_advbox: adv.length,
            novas: res.reduce((s, x) => s + (x.tarefas_novas ?? 0), 0), ja_conhecidas: res.reduce((s, x) => s + (x.tarefas_ja_conhecidas ?? 0), 0),
            rejeitadas: res.reduce((s, x) => s + (x.rejeitadas ?? 0), 0) };
 }

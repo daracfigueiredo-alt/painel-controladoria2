@@ -111,6 +111,9 @@ http.createServer((req, res) => {
     check('Páginas de no máximo 100 e cursor seguido', 'true', chamadas.filter(c => c.action === 'list_tasks' && c.data.cursor).length >= 2 && chamadas.every(c => c.action !== 'list_tasks' || c.data.limit === 100));
     check('Lote do Atlas gravado com 232 linhas ligadas pelo ID', 'atlas|232|232',
       psql(`select l.origem, count(li.*), count(li.*) filter (where li.metodo_vinculo='atlas_id') from lotes_importacao l join linhas_importadas li on li.lote_id=l.id where l.id=${r.j.lote_id} group by 1`));
+    // 0082: fotografia inteira (lote em montagem, partes de 500, fechamento confere o total)
+    check('0082 Fotografia em partes de 500, fechada e só então base atual', `true|1|232|false|${r.j.lote_id}`,
+      `${r.j.fotografia_inteira}|${r.j.partes}|${r.j.fechamento && r.j.fechamento.linhas}|${psql(`select em_montagem from lotes_importacao where id=${r.j.lote_id}`) === 't'}|${psql('select lote_id from v_lote_atual')}`);
     check('Concluídas pedidas com updatedSince', 'true', chamadas.some(c => c.action === 'list_tasks' && [].concat(c.data.status).includes('done') && c.data.updatedSince));
     check('Log da integração registrado', '1', psql(`select count(*) from log_integracao where origem='atlas_api' and operacao='sincronizar' and nivel='info'`));
     // 0058: "em andamento" no Atlas = início da tratativa (77 tarefas em andamento no simulador)
