@@ -173,7 +173,7 @@
     .map(l => `  ${comEq ? l.equipe + ' / ' : ''}${l.colaborador}: ` + (contas.length ? `${contas.map(([t], i) => `${t} ${l.v[i]}`).join(', ')} (total ${l.total})` : `${l.total}`)).join('\n') || '  Nada neste dia.'; };
 
   // ------------------------------------------------------------ os 4 relatórios
-  function relatorios(r, max, sufixo) {
+  function relatorios(r, lim, sufixo) {   // lim = linhas no corpo, por relatório
     const dia = r.dia, prod = r.produtividade || [], ab = r.em_aberto || [], seg = r.pf_seguinte || [], pd = r.pf_do_dia || [];
     const rotSeg = r.seguinte.de === r.seguinte.ate ? data(r.seguinte.de) : `${data(r.seguinte.de)} a ${data(r.seguinte.ate)}`;
     const umSistema = /^(atlas|advbox)_/.test(sufixo || '');
@@ -194,7 +194,7 @@
       lista.push({ chave: 'produtividade', titulo: '1. Produtividade diária', desc: `Tarefas concluídas em ${data(dia)} (pela data de conclusão no ${umSistema ? (/^atlas/.test(sufixo) ? 'Atlas' : 'ADVBOX') : 'Atlas ou no ADVBOX'}).`,
         painel: ['Concluídas no dia', prod.length, '', 'relatório 1'],
         kpis: [['Concluídas no dia', prod.length], ...contas.map(([t, f]) => ['No ' + t, prod.filter(f).length])],
-        corpo: resumosHtml(prod, contas) + detalhesHtml('Tarefas concluídas', prod, [colT, colP, ...colS, { titulo: 'Concluída às', w: '16%', html: g => faixaHoras(g, hora) }], max, nome, 'Nenhuma tarefa concluída neste dia.'),
+        corpo: resumosHtml(prod, contas) + detalhesHtml('Tarefas concluídas', prod, [colT, colP, ...colS, { titulo: 'Concluída às', w: '16%', html: g => faixaHoras(g, hora) }], lim.produtividade, nome, 'Nenhuma tarefa concluída neste dia.'),
         texto: `Concluídas no dia: ${prod.length}\n` + textoResumo(prod, contas),
         anexo: { nome, conteudo: csv([[...CSV_CAB, 'Concluída em'], ...prod.map(x => [...csvBase(x), dataHora(x.concluida_em)])]) } }); }
 
@@ -203,7 +203,7 @@
       lista.push({ chave: 'em_aberto', titulo: '2. Prazos em aberto', desc: `Prazos fatais sem conclusão ao fim de ${data(dia)}, com responsável e data.`,
         painel: ['Prazos vencidos', ab.filter(contas[0][1]).length, 'r', 'relatório 2'],
         kpis: [['Em aberto', ab.length], ['Vencidos', ab.filter(contas[0][1]).length, 'r'], ['Vencem no dia', ab.filter(contas[1][1]).length, 'a'], ['A vencer', ab.filter(contas[2][1]).length]],
-        corpo: resumosHtml(ab, contas) + detalhesHtml('Vencidos e que vencem no dia', urg, [colT, colP, ...colS, colPF, colSit], max, nome, 'Nenhum prazo vencido ou vencendo no dia.') +
+        corpo: resumosHtml(ab, contas) + detalhesHtml('Vencidos e que vencem no dia', urg, [colT, colP, ...colS, colPF, colSit], lim.em_aberto, nome, 'Nenhum prazo vencido ou vencendo no dia.') +
           (ab.length > urg.length ? `<p style="${S.sutil}">Os ${num(ab.length - urg.length)} prazos a vencer estão na planilha anexa <b>${esc(nome)}</b>.</p>` : ''),
         texto: `Em aberto: ${ab.length} (vencidos ${ab.filter(contas[0][1]).length}, vencem no dia ${ab.filter(contas[1][1]).length})\n` + textoResumo(ab, contas),
         anexo: { nome, conteudo: csv([[...CSV_CAB, 'Prazo fatal', 'Tipo do prazo', 'Situação'], ...ab.map(x => [...csvBase(x), data(x.prazo_fatal), x.prazo_origem, SIT[x.situacao]])]) } }); }
@@ -214,7 +214,7 @@
           (r.seguinte.de !== r.seguinte.ate ? ' (de sexta, inclui o fim de semana e a segunda-feira).' : '.') + ' Com os responsáveis.',
         painel: ['Pendentes para o dia seguinte', pend.length, 'a', 'relatório 3'],
         kpis: [['Prazos fatais', seg.length], ['Pendentes', pend.length, 'a'], ['Já concluídos', seg.length - pend.length, 'v']],
-        corpo: resumosHtml(seg, contas) + detalhesHtml('Pendentes', pend, [colT, colP, ...colS, colPF], max, nome, 'Nenhum prazo fatal pendente no dia seguinte.'),
+        corpo: resumosHtml(seg, contas) + detalhesHtml('Pendentes', pend, [colT, colP, ...colS, colPF], lim.pf_seguinte, nome, 'Nenhum prazo fatal pendente no dia seguinte.'),
         texto: `Prazos fatais de ${rotSeg}: ${seg.length} (pendentes ${pend.length})\n` + textoResumo(seg, contas),
         anexo: { nome, conteudo: csv([[...CSV_CAB, 'Prazo fatal', 'Tipo do prazo', 'Situação'], ...seg.map(x => [...csvBase(x), data(x.prazo_fatal), x.prazo_origem, SIT[x.situacao]])]) } }); }
 
@@ -227,7 +227,7 @@
         kpis: [['Prazos fatais do dia', pd.length], ['Cumpridos', pd.filter(contas[0][1]).length, 'v'], ['Cumpridos com atraso', pd.filter(contas[1][1]).length, 'a'],
                ['Em aberto', pd.filter(contas[2][1]).length, 'r'], ['Sem justificativa', semJust, 'r']],
         corpo: resumosHtml(pd, contas) + (nao.length
-          ? detalhesHtml('Não cumpridos no dia', nao, [{ ...colT, w: '22%' }, colP, ...colS, { ...colSitDia, w: '12%' }, colJust], max, nome, '')
+          ? detalhesHtml('Não cumpridos no dia', nao, [{ ...colT, w: '22%' }, colP, ...colS, { ...colSitDia, w: '12%' }, colJust], lim.cumprimento, nome, '')
           : `<p style="color:#1e6b35;font-weight:bold">${pd.length ? 'Todos os prazos fatais do dia foram cumpridos.' : 'Nenhum prazo fatal neste dia.'}</p>`),
         texto: `Prazos fatais do dia: ${pd.length} (cumpridos ${pd.filter(contas[0][1]).length}, com atraso ${pd.filter(contas[1][1]).length}, em aberto ${pd.filter(contas[2][1]).length}, sem justificativa ${semJust})\n` +
           nao.map(x => `  ${x.equipe} / ${x.responsavel}: ${x.compromisso || '(sem título)'} — ${SIT[x.situacao]} — ${x.justificativa ? 'Justificativa: ' + just(x) : 'SEM JUSTIFICATIVA'}`).join('\n'),
@@ -265,18 +265,23 @@
   const secaoHtml = s => `<h2 style="${S.h2}">${esc(s.titulo)}</h2><p style="${S.sutil}">${esc(s.desc)}</p>` + kpisHtml(s.kpis) + s.corpo;
   const anexo = a => ({ nome: a.nome, tipo: 'text/csv', base64: base64Utf8(a.conteudo) });
 
-  // Gmail corta mensagens grandes: diminui as linhas do corpo até caber (as planilhas vão sempre completas)
+  // Gmail corta mensagens grandes: diminui as linhas do corpo até caber (as planilhas vão sempre completas).
+  // Os prazos têm prioridade: primeiro encolhe a lista de tarefas concluídas (até 1 linha por colaborador), só depois as demais.
   function montarUm(d, sistema, r) {
-    let max = Number.isFinite(d.max_linhas) ? d.max_linhas : 50;
+    const m0 = Number.isFinite(d.max_linhas) ? d.max_linhas : 50, pessoas = new Set((r.produtividade || []).map(x => x.equipe + '|' + x.responsavel)).size;
+    const lim = { produtividade: m0, em_aberto: m0, pf_seguinte: m0, cumprimento: m0 }, menos = n => n > 5 ? Math.floor(n * 0.9) : 0;
     for (;;) {
-      const m = montarCom(d, sistema, r, max);
-      if (max <= 0 || m.every(e => new TextEncoder().encode(e.html).length <= LIMITE_HTML)) return m;
-      max = max > 5 ? Math.floor(max * 0.8) : 0;
+      const m = montarCom(d, sistema, r, lim);
+      if (m.every(e => new TextEncoder().encode(e.html).length <= LIMITE_HTML)) return m;
+      if (lim.produtividade > pessoas) lim.produtividade = Math.max(pessoas, menos(lim.produtividade));
+      else if (lim.em_aberto + lim.pf_seguinte + lim.cumprimento > 0) for (const k of ['em_aberto', 'pf_seguinte', 'cumprimento']) lim[k] = menos(lim[k]);
+      else if (lim.produtividade > 0) lim.produtividade = 0;
+      else return m;
     }
   }
-  function montarCom(d, sistema, r, max) {
+  function montarCom(d, sistema, r, lim) {
     const dia = data(r.dia);
-    const secs = relatorios(r, max, (sistema ? SLUG[sistema] + '_' : '') + r.dia);
+    const secs = relatorios(r, lim, (sistema ? SLUG[sistema] + '_' : '') + r.dia);
     const tag = sistema ? ` — ${sistema}` : '', chave = sistema ? SLUG[sistema] + '_' : '';
     const rodapeTxt = '\n\nAs listas completas, por equipe e por colaborador, estão nas planilhas anexas.\nControladoria Jurídica · Oliveira e Camilo';
     const so = sistema ? `Somente as tarefas do ${sistema}.\n\n` : '';
