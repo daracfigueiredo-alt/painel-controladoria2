@@ -105,4 +105,22 @@ A ferramenta **rascunha** esses e-mails sozinha às 17h, de segunda a sexta, na 
 | `tests/relatorio_diretoria/testar_script.js` (Node, Gmail simulado): rascunho, nunca envia, sábado, feriado, não repete, dia à mão, segredo errado, agendamento às 17h | 13 |
 | `tests/relatorio_diretoria/testar_funcao.mjs` (Node 22 ou Deno, banco simulado): dia de rascunho, forçar, desligado, sem destinatário | 6 |
 
+## Layout refeito (28/12/2026)
+
+A controladoria refez o visual do e-mail e publicou a função `relatorio-diretoria` no Supabase (versão 3). Só o `relatorio_email.js` mudou; o `index.ts` é o mesmo.
+
+- **Visual sem `<style>`:** todo o visual vai em atributos e em estilos dentro das células, porque o Gmail descarta o `<style>` quando o rascunho é aberto e enviado.
+- **Topo:** painel com um número por relatório (no e-mail único).
+- **Números de cada relatório:** numa linha só.
+- **Resumo:** uma tabela "Por equipe e colaborador", com uma faixa por equipe e o total no fim. Antes eram duas tabelas.
+- **Listas:**
+  - por colaborador, numa tabela só;
+  - tarefas iguais juntas numa linha, com a quantidade;
+  - nomes e tarefas em caixa normal (as planilhas continuam como no sistema);
+  - se não couber, até N linhas por colaborador, com aviso de que a lista completa está na planilha.
+- **Tamanho:** o corpo diminui sozinho até caber em 95 KB, porque o Gmail corta acima de cerca de 102 KB.
+- **Coluna "Sistema":** sai quando o e-mail traz um sistema só.
+
+Os testes automatizados foram ajustados aos textos novos: `testar_email.js` 11/11 e `test_etapa34_relatorio_diretoria.py` 21/21.
+
 **Teste real:** ainda não feito. Será registrado aqui depois do passo 9.
